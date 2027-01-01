@@ -437,11 +437,11 @@ $('listaSalidas').onclick = ev => {
 $('borrar').onclick = () => preguntar('¿Borrar esta salida? No se puede recuperar.', 'Borrar', () => { A.borrarSalida(salidaVista); verSalidas(); });
 
 function pintarSalida(caja, s) {
-  const serie = s.tramos && s.tramos.length ? crearSerie(s.puntos) : null;
+  const serie = s.tramos && s.tramos.length ? crearSerie(s) : null;
   const tramos = s.tramos && s.tramos.length ? porTramo(s, serie) : [
     {t: 'C', nombre: 'Corre', n: 1, a: 0, b: s.segC, s: s.segC, m: s.mC, media: 0, mejor: 0},
     {t: 'A', nombre: 'Anda', n: 2, a: s.segC, b: s.seg, s: s.seg - s.segC, m: s.m - s.mC, media: 0, mejor: 0}];
-  const nota = 'El máximo es la mejor media de 15 segundos seguidos, para que no cuenten los saltos del GPS.';
+  const nota = serie ? `El máximo es la mejor media de ${serie.MEJOR} segundos seguidos, para que no cuenten los saltos del GPS.` : '';
   const cuatro = (c, lista, de) => {
     c.insertAdjacentHTML('beforeend', `<h2>Velocidad</h2>${LEYENDA}`);
     barras(c, `Media de cada ${de}, en km/h`, lista, 'media', 'kmh');
@@ -457,7 +457,9 @@ function pintarSalida(caja, s) {
         + (serie ? `<p class="nota">${nota}</p>` : '<p class="nota">Esta salida es de una versión anterior de la app y no guardó los datos de todas las gráficas.</p>')
         + `<h2>Recorrido</h2><div class="mapa" style="margin-top:10px"></div>${LEYENDA}
         <button class="texto verMapa">Ver sobre el mapa</button>
-        <p class="nota">El mapa se descarga de OpenStreetMap, que sabrá qué zona consultas, pero no tu recorrido.</p>`;
+        <p class="nota">El mapa se descarga de OpenStreetMap, que sabrá qué zona consultas, pero no tu recorrido.</p>`
+        + (A.hayLecturas(s.id) === true ? '<button class="texto compartir">Compartir las lecturas del GPS</button><p class="nota">Sirven para revisar los cálculos. No llevan coordenadas.</p>' : '');
+      if (c.querySelector('.compartir')) c.querySelector('.compartir').onclick = () => A.compartirLecturas(s.id);
       const mapa = c.querySelector('.mapa'), vistaMapa = pintarRecorrido(mapa, s.puntos);
       c.querySelector('.verMapa').onclick = ev => {
         ev.target.hidden = ev.target.nextElementSibling.hidden = true;
@@ -493,7 +495,7 @@ function pintarSalida(caja, s) {
 }
 
 /* Análisis. Las velocidades van en m/s hasta que se muestran */
-const MEJOR = 15, SUAVE = 20, RITMO_MAX = 20;
+const RITMO_MAX = 20;
 const dec = n => n.toLocaleString('es-ES', {minimumFractionDigits: 1, maximumFractionDigits: 1});
 const aKmh = v => v > 0 ? dec(v * 3.6) : '–';
 const aPaso = v => v > 0 ? paso(1000 / v) : '–';
@@ -503,8 +505,10 @@ const MEDIDA = {
 };
 
 /* Distancia recorrida en cualquier segundo, a partir de los puntos del GPS */
-function crearSerie(puntos) {
-  const p = puntos.filter(q => q.length > 5).map(q => [q[4], q[5]]);
+function crearSerie(s) {
+  /* Sin la velocidad del propio GPS, la que sale de las posiciones baila y hay que promediar más */
+  const MEJOR = s.doppler ? 15 : 30, SUAVE = s.doppler ? 20 : 40;
+  const p = s.serie || s.puntos.filter(q => q.length > 5).map(q => [q[4], q[5]]);
   if (p.length < 3) return null;
   const ini = p[0][0], fin = p[p.length - 1][0];
   const d = t => {
@@ -523,7 +527,8 @@ function crearSerie(puntos) {
     for (let t = a; t + MEJOR <= b; t++) m = Math.max(m, (d(t + MEJOR) - d(t)) / MEJOR);
     return m;
   };
-  return {ini, fin, d, media, mejor, entre};
+  const suave = t => media(t - SUAVE / 2, t + SUAVE / 2);
+  return {ini, fin, d, media, mejor, entre, suave, MEJOR};
 }
 
 function porTramo(s, serie) {
@@ -599,7 +604,7 @@ function barras(caja, titulo, lista, campo, medida) {
 function linea(caja, titulo, serie, tramos, medida) {
   const u = MEDIDA[medida], an = caja.clientWidth, {izq, alto, arr} = ANCHO, total = tramos[tramos.length - 1].b;
   const q = [];
-  for (let t = serie.ini; t <= serie.fin; t += 3) q.push([t, serie.media(t - SUAVE / 2, t + SUAVE / 2)]);
+  for (let t = serie.ini; t <= serie.fin; t += 3) q.push([t, serie.suave(t)]);
   const v = q.map(x => u.valor(x[1])), {g, Y, base} = marco(an, Math.max(0, ...v.filter(x => x <= u.tope)), u.tope);
   const X = t => izq + t / total * (an - izq);
   let d = tramos.filter(x => x.t === 'C').map(x => `<rect x="${X(x.a)}" y="${arr}" width="${X(x.b) - X(x.a)}" height="${base - arr}" fill="var(--corre)" opacity=".4"/>`).join('') + g;
@@ -616,7 +621,7 @@ function linea(caja, titulo, serie, tramos, medida) {
   montar(caja, titulo, an, d, 'Desliza el dedo para ver cada momento.', (f, svg) => {
     const t = f * total, x = tramos.find(y => t < y.b) || tramos[tramos.length - 1], l = svg.querySelector('.cursor');
     l.setAttribute('x1', X(t)); l.setAttribute('x2', X(t)); l.setAttribute('visibility', 'visible');
-    const w = t < serie.ini || t > serie.fin ? 0 : serie.media(t - SUAVE / 2, t + SUAVE / 2);
+    const w = t < serie.ini || t > serie.fin ? 0 : serie.suave(t);
     return `<b>${reloj(Math.floor(t))}, ${x.nombre.toLowerCase()}:</b> ` + (!w ? 'sin datos del GPS' : u.valor(w) > u.tope ? 'casi parado' : u.texto(w) + ' ' + u.unidad);
   });
 }
@@ -743,6 +748,7 @@ $('guardar').onclick = () => {
 };
 
 /* Las llama la app */
+const noCompartido = () => avisar('No se han podido compartir las lecturas.', true);
 let arreglando = '';
 function faltaGps(mensaje) {
   const {fecha: f, fallo} = JSON.parse(mensaje), apagada = fallo === 'apagada';

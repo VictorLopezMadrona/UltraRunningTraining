@@ -15,7 +15,8 @@ import org.json.JSONObject;
 
 /**
  * Salidas hechas con GPS, un archivo por salida: el resumen en la primera línea y el recorrido
- * en la segunda. Están en la carpeta que Android no copia a la nube: no salen del móvil.
+ * en la segunda, la distancia a lo largo del tiempo en la tercera y las lecturas del GPS, sin
+ * coordenadas, en la cuarta. Están en la carpeta que Android no copia a la nube: no salen del móvil.
  */
 final class Salidas {
     private final File carpeta;
@@ -27,7 +28,7 @@ final class Salidas {
         return new File(carpeta, id + ".json");
     }
 
-    void guardar(String id, String fecha, boolean completa, Recorrido r) throws IOException, JSONException {
+    void guardar(String id, String fecha, boolean completa, Recorrido r, String lecturas) throws IOException, JSONException {
         JSONObject resumen = new JSONObject().put("id", id).put("fecha", fecha).put("completa", completa)
                 .put("seg", r.segundos()).put("segC", r.segundosCorriendo()).put("segGps", r.segundosConGps())
                 .put("m", Math.round(r.metros())).put("mC", Math.round(r.metrosCorriendo()));
@@ -40,17 +41,20 @@ final class Salidas {
                     .put("m", Math.round(p.metros)));
         }
         resumen.put("tramos", tramos);
+        // Instante (s) y distancia (m) a lo largo de la sesión, para las gráficas.
+        JSONArray serie = new JSONArray();
+        for (long[] x : r.muestras()) serie.put(new JSONArray().put(x[0] / 100 / 10.0).put(x[1] / 10.0));
+        resumen.put("doppler", r.doppler());
         JSONArray puntos = new JSONArray();
         for (Recorrido.Punto p : r.puntos()) {
             puntos.put(new JSONArray().put(Math.round(p.lat * 1e6) / 1e6).put(Math.round(p.lon * 1e6) / 1e6)
-                    .put(String.valueOf(p.tipo)).put(p.corte ? 1 : 0)
-                    .put(Math.round(p.ms / 100.0) / 10.0).put(Math.round(p.metros * 10) / 10.0));
+                    .put(String.valueOf(p.tipo)).put(p.corte ? 1 : 0));
         }
         if (!carpeta.isDirectory() && !carpeta.mkdirs()) throw new IOException("carpeta");
         // Se escribe aparte y se cambia al final, para no dejar nunca un archivo a medias.
         File nuevo = new File(carpeta, id + ".tmp");
         try (FileOutputStream f = new FileOutputStream(nuevo)) {
-            f.write((resumen + "\n" + puntos + "\n").getBytes(StandardCharsets.UTF_8));
+            f.write((resumen + "\n" + puntos + "\n" + serie + "\n" + lecturas + "\n").getBytes(StandardCharsets.UTF_8));
             f.getFD().sync();
         }
         if (!nuevo.renameTo(archivo(id))) throw new IOException("guardar");
@@ -78,8 +82,23 @@ final class Salidas {
             String linea = r.readLine();
             if (linea == null) throw new IOException("vacío");
             JSONObject o = new JSONObject(linea);
-            if (conPuntos) o.put("puntos", new JSONArray(r.readLine()));
+            if (conPuntos) {
+                o.put("puntos", new JSONArray(r.readLine()));
+                // Las salidas de antes de la versión 1.11 no tienen esta línea.
+                String serie = r.readLine();
+                if (serie != null) o.put("serie", new JSONArray(serie));
+            }
             return o;
+        }
+    }
+
+    /** Lecturas del GPS sin coordenadas, para revisar los cálculos. Vacío si no las hay. */
+    String lecturas(String id) throws IOException {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                new FileInputStream(archivo(id)), StandardCharsets.UTF_8))) {
+            for (int i = 0; i < 3; i++) r.readLine();
+            String l = r.readLine();
+            return l == null ? "" : l;
         }
     }
 

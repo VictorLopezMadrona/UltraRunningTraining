@@ -60,6 +60,8 @@ public class EntrenoService extends Service {
     private volatile String gps = "no"; // no, apagado o si
     private String salida;
     private long guardado;
+    private final StringBuilder lecturas = new StringBuilder();
+    private Location anterior;
     private final LocationListener posiciones = new LocationListener() {
         @Override public void onLocationChanged(Location l) { posicion(l); }
         // Obligatorios en Android 10 y anteriores.
@@ -168,6 +170,8 @@ public class EntrenoService extends Service {
         recorrido = new Recorrido(etapas.get(0).tipo, t);
         salida = String.valueOf(System.currentTimeMillis());
         guardado = t;
+        lecturas.setLength(0);
+        anterior = null;
         gps = d.gps() && !sinGps && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                 == PackageManager.PERMISSION_GRANTED ? "si" : "no";
         activo = this;
@@ -221,8 +225,16 @@ public class EntrenoService extends Service {
         Recorrido r = recorrido;
         if (r == null || finalizando || !l.hasAccuracy()) return;
         gps = "si";
+        // Una velocidad con mucho margen de error es peor que ninguna.
+        boolean mide = l.hasSpeed() && !(l.hasSpeedAccuracy() && l.getSpeedAccuracyMetersPerSecond() > 2);
         r.posicion(l.getLatitude(), l.getLongitude(), l.getAccuracy(),
-                l.hasSpeed() ? l.getSpeed() : Double.NaN, l.getElapsedRealtimeNanos() / 1_000_000);
+                mide ? l.getSpeed() : Double.NaN, l.getElapsedRealtimeNanos() / 1_000_000);
+        // segundo, precisión, velocidad, su margen y metros desde la lectura anterior; sin coordenadas
+        lecturas.append(String.format(Locale.ROOT, "%.1f,%.0f,%.2f,%.2f,%.1f;", l.getElapsedRealtimeNanos() / 1e9,
+                l.getAccuracy(), l.hasSpeed() ? l.getSpeed() : -1,
+                l.hasSpeedAccuracy() ? l.getSpeedAccuracyMetersPerSecond() : -1,
+                anterior == null ? 0 : anterior.distanceTo(l)));
+        anterior = l;
         // Copia cada minuto, por si el sistema cierra la app a mitad.
         long t = SystemClock.elapsedRealtime();
         if (t - guardado >= 60_000) {
@@ -235,7 +247,7 @@ public class EntrenoService extends Service {
     private boolean guardar(boolean completa) {
         if (fecha.isEmpty() || recorrido.metros() < METROS_MIN) return false;
         try {
-            new Salidas(this).guardar(salida, fecha, completa, recorrido);
+            new Salidas(this).guardar(salida, fecha, completa, recorrido, lecturas.toString());
             return true;
         } catch (IOException | JSONException | RuntimeException e) {
             return false;

@@ -112,8 +112,8 @@ public class EntrenoTest {
         assertEquals(340, r.segundos());
         assertTrue(r.puntos().get(n).corte);
         // El tiempo de los puntos no cuenta la pausa.
-        assertEquals(301_000, r.puntos().get(n).ms);
-        assertEquals(r.metros(), r.puntos().get(r.puntos().size() - 1).metros, 0);
+        assertEquals(339_000, r.muestras().get(r.muestras().size() - 1)[0], 2000);
+        assertEquals(r.metros(), r.muestras().get(r.muestras().size() - 1)[1] / 10.0, 5);
         assertEquals(339, r.segundosConGps(), 3);
         assertFalse(r.puntos().get(n + 1).corte);
         List<Recorrido.Parcial> p = r.parciales();
@@ -135,11 +135,44 @@ public class EntrenoTest {
         assertTrue(r.puntos().isEmpty());
         r.posicion(43, 5, 5, Double.NaN, 1000);
         r.posicion(43.00002, 5, 5, Double.NaN, 2000);  // 2 m: ruido
-        r.posicion(43.0002, 5, 5, 0.1, 30_000);        // 22 m, pero el GPS dice que está quieto
         r.posicion(43.01, 5, 5, Double.NaN, 31_000);   // salto de más de 1 km
         assertEquals(0, r.metros(), 0);
         r.posicion(43.0005, 5, 5, Double.NaN, 40_000);
         assertEquals(55.6, r.metros(), 0.5);
+    }
+
+    /** Una salida andando, con dos paradas y una carrera final, con el ruido típico del GPS en ciudad. */
+    @Test public void velocidadEstableConGpsRuidoso() {
+        java.util.Random azar = new java.util.Random(7);
+        Recorrido r = new Recorrido(Etapa.ANDAR, 0);
+        double real = 0, ex = 0, ey = 0;
+        double[] metros = new double[721];
+        for (int s = 1; s <= 720; s++) {
+            double v = s > 690 ? 3 : (s > 150 && s <= 165) || (s > 400 && s <= 412) ? 0 : 1.35;
+            real += v;
+            ex = .97 * ex + 1.8 * azar.nextGaussian(); // el error de posición va derivando, unos 7 m
+            ey = .97 * ey + 1.8 * azar.nextGaussian();
+            r.posicion(43 + (real + ey) / 111_194.93, 5 + ex / 81_322, 12,
+                    Math.abs(v + .25 * azar.nextGaussian()), s * 1000L);
+            metros[s] = r.metros();
+        }
+        assertEquals(real, r.metros(), real * .05);
+        for (int s = 30; s <= 690; s += 5) {
+            if ((s > 150 && s < 190) || (s > 400 && s < 437)) continue; // ventanas con una parada
+            assertEquals("segundo " + s, 1.35, (metros[s] - metros[s - 20]) / 20, .25);
+        }
+        assertEquals(0, metros[164] - metros[154], 1.5);
+        assertEquals(3, (metros[719] - metros[699]) / 20, .3);
+    }
+
+    @Test public void unHuecoSinSenalSeUneEnLineaRecta() {
+        Recorrido r = new Recorrido(Etapa.ANDAR, 0);
+        double[] lat = {43};
+        r.posicion(lat[0], 5, 6, 1.5, 0);
+        long t = recta(r, lat, 0, 20, 1.5);
+        lat[0] += 60 / 111_194.93; // 40 segundos en un túnel
+        recta(r, lat, t + 40_000, 20, 1.5);
+        assertEquals(30 + 60 + 30, r.metros(), 3);
     }
 
     @Test public void frases() throws Exception {

@@ -213,6 +213,29 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean hayLecturas(String id) {
+            try {
+                return !new Salidas(MainActivity.this).lecturas(id).isEmpty();
+            } catch (IOException | RuntimeException e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void compartirLecturas(String id) {
+            runOnUiThread(() -> {
+                try {
+                    String texto = "segundo,precision_m,velocidad_ms,margen_ms,metros\n"
+                            + new Salidas(MainActivity.this).lecturas(id).replace(';', '\n');
+                    startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, texto), null));
+                } catch (IOException | RuntimeException e) {
+                    js("noCompartido", null);
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void borrarSalida(String id) { new Salidas(MainActivity.this).borrar(id); }
 
         @JavascriptInterface

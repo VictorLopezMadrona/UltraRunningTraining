@@ -2,6 +2,7 @@ package es.entreno.correr;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -13,16 +14,12 @@ final class Recorrido {
         final double lat, lon;
         final char tipo;
         final boolean corte; // no se une con el anterior: hubo una pausa
-        final long ms;       // tiempo de sesión, sin las pausas
-        final double metros; // distancia desde el principio
 
-        Punto(double lat, double lon, char tipo, boolean corte, long ms, double metros) {
+        Punto(double lat, double lon, char tipo, boolean corte) {
             this.lat = lat;
             this.lon = lon;
             this.tipo = tipo;
             this.corte = corte;
-            this.ms = ms;
-            this.metros = metros;
         }
     }
 
@@ -35,11 +32,13 @@ final class Recorrido {
         Parcial(char tipo) { this.tipo = tipo; }
     }
 
-    private static final double PRECISION_MAX = 30;  // m; las posiciones peores se ignoran
+    private static final double PRECISION_MAX = 30;  // m; las posiciones peores no se dibujan
+    private static final double PRECISION_VELOCIDAD = 60; // m; la velocidad aguanta peor posición
     private static final double PASO_MIN = 5;        // m; menos que esto puede ser ruido
     private static final double VELOCIDAD_MAX = 8;   // m/s; más rápido es un salto del GPS
     private static final double QUIETO = 0.4;        // m/s
-    private static final long VENTANA = 25_000;      // ms para el ritmo actual
+    private static final long HUECO = 5_000;         // ms entre dos lecturas para unirlas
+    private static final long VENTANA = 20_000;      // ms para el ritmo actual
     private static final long RECIENTE = 12_000;     // ms sin señal para dejar de mostrarlo
 
     private final List<Punto> puntos = new ArrayList<>();
@@ -52,6 +51,11 @@ final class Recorrido {
     private long ms, msCorriendo;
     private double metros, metrosCorriendo;
     private Punto ancla;
+    private final List<long[]> muestras = new ArrayList<>(); // {ms de sesión sin pausas, decímetros}
+    private final ArrayDeque<Double> ultimas = new ArrayDeque<>();
+    private long[] ultimaMuestra; // {instante, ms de sesión}
+    private double anterior, latUltima, lonUltima;
+    private boolean doppler, conPosicion;
 
     Recorrido(char tipo, long ahora) {
         this.tipo = tipo;
@@ -91,6 +95,10 @@ final class Recorrido {
         pausado = true;
         ancla = null;
         corte = true;
+        ultimaMuestra = null;
+        ultimas.clear();
+        anterior = 0;
+        conPosicion = false;
         ventana.clear();
     }
 
@@ -99,37 +107,93 @@ final class Recorrido {
         pausado = false;
     }
 
-    /** velocidad es la que da el propio GPS, o NaN si no la da. */
+    /**
+     * velocidad es la que mide el propio GPS (efecto Doppler), o NaN si no la da. Es mucho más estable
+     * que comparar posiciones, que bailan varios metros: la distancia sale de sumarla segundo a segundo.
+     * Las posiciones quedan para el mapa, los huecos sin señal y los móviles que no miden velocidad.
+     */
     synchronized void posicion(double lat, double lon, double precision, double velocidad, long t) {
-        if (!(precision <= PRECISION_MAX)) return;
+        if (!(precision <= PRECISION_VELOCIDAD)) return;
+        boolean mide = velocidad >= 0 && velocidad <= VELOCIDAD_MAX;
+        boolean situa = precision <= PRECISION_MAX;
+        if (!mide && !situa) return;
         ultimaSenal = t;
-        if (pausado) return;
-        if (ancla == null) {
-            fijar(new Punto(lat, lon, tipo, corte, activo(t), metros), t);
-            corte = false;
-            return;
+        if (pausado || (ultimaMuestra != null && t <= ultimaMuestra[0])) return;
+        if (mide) doppler = true;
+
+        if (doppler) {
+            if (mide) sumarVelocidad(lat, lon, situa, velocidad, t);
+            if (situa) dibujar(lat, lon, precision, velocidad, t);
+        } else if (situa) {
+            double d = dibujar(lat, lon, precision, velocidad, t);
+            if (d >= 0) avanzar(d, t);
         }
-        if (velocidad < QUIETO || t <= instanteAncla) return;
-        double d = distancia(ancla.lat, ancla.lon, lat, lon);
-        if (d < Math.max(PASO_MIN, precision / 2)) return;
-        // Un salto se descarta; si la posición nueva era la buena, se acepta al pasar unos segundos.
-        if (d / ((t - instanteAncla) / 1000.0) > VELOCIDAD_MAX) return;
+    }
+
+    private void sumarVelocidad(double lat, double lon, boolean situa, double velocidad, long t) {
+        ultimas.addLast(velocidad);
+        if (ultimas.size() > 3) ultimas.removeFirst();
+        double v = mediana();
+        if (v < QUIETO) v = 0;
+        double d = 0;
+        if (ultimaMuestra != null) {
+            double s = (t - ultimaMuestra[0]) / 1000.0;
+            if (t - ultimaMuestra[0] <= HUECO) {
+                d = (anterior + v) / 2 * s;
+            } else {
+                // Sin señal un rato: lo más fiable es la línea recta entre las dos posiciones.
+                ultimas.clear();
+                ultimas.add(velocidad);
+                v = velocidad < QUIETO ? 0 : velocidad;
+                d = situa && conPosicion ? Math.min(distancia(latUltima, lonUltima, lat, lon), VELOCIDAD_MAX * s) : (anterior + v) / 2 * s;
+            }
+        }
+        anterior = v;
+        if (situa) {
+            latUltima = lat;
+            lonUltima = lon;
+            conPosicion = true;
+        }
+        avanzar(d, t);
+    }
+
+    /** La mediana de las tres últimas quita los picos sueltos. */
+    private double mediana() {
+        double[] o = new double[ultimas.size()];
+        int i = 0;
+        for (double x : ultimas) o[i++] = x;
+        Arrays.sort(o);
+        return o.length == 2 ? (o[0] + o[1]) / 2 : o[o.length / 2];
+    }
+
+    /** Añade el punto al trazado si se ha movido de verdad. Devuelve los metros, o -1 si no lo añade. */
+    private double dibujar(double lat, double lon, double precision, double velocidad, long t) {
+        double d = 0;
+        if (ancla != null) {
+            if (velocidad < QUIETO || t <= instanteAncla) return -1;
+            d = distancia(ancla.lat, ancla.lon, lat, lon);
+            if (d < Math.max(PASO_MIN, precision / 2)) return -1;
+            // Un salto se descarta; si la posición nueva era la buena, se acepta al pasar unos segundos.
+            if (d / ((t - instanteAncla) / 1000.0) > VELOCIDAD_MAX) return -1;
+        }
+        ancla = new Punto(lat, lon, tipo, corte);
+        corte = false;
+        instanteAncla = t;
+        puntos.add(ancla);
+        return d;
+    }
+
+    private void avanzar(double d, long t) {
         metros += d;
         actual.metros += d;
         if (tipo == Etapa.CORRER) metrosCorriendo += d;
-        fijar(new Punto(lat, lon, tipo, false, activo(t), metros), t);
-    }
-
-    /** Tiempo de sesión en el instante t. Nunca retrocede respecto al último punto. */
-    private long activo(long t) {
         long a = Math.max(0, ms + t - desde);
-        return puntos.isEmpty() ? a : Math.max(a, puntos.get(puntos.size() - 1).ms);
-    }
-
-    private void fijar(Punto p, long t) {
-        ancla = p;
-        instanteAncla = t;
-        puntos.add(p);
+        if (!muestras.isEmpty()) a = Math.max(a, muestras.get(muestras.size() - 1)[0]);
+        ultimaMuestra = new long[]{t, a};
+        // Una muestra cada dos segundos basta para las gráficas.
+        if (muestras.isEmpty() || a - muestras.get(muestras.size() - 1)[0] >= 1900) {
+            muestras.add(new long[]{a, Math.round(metros * 10)});
+        }
         ventana.addLast(new double[]{t, metros});
         while (ventana.size() > 2 && t - ventana.peekFirst()[0] > VENTANA) ventana.removeFirst();
     }
@@ -140,7 +204,7 @@ final class Recorrido {
 
     /** Segundos por kilómetro en los últimos metros, o 0 si no se sabe. */
     synchronized int ritmo(long ahora) {
-        if (pausado || ventana.size() < 2 || ahora - instanteAncla > RECIENTE) return 0;
+        if (pausado || ventana.size() < 2 || ultimaMuestra == null || ahora - ultimaMuestra[0] > RECIENTE) return 0;
         double[] a = ventana.peekFirst(), b = ventana.peekLast();
         double d = b[1] - a[1];
         return d < 15 ? 0 : (int) Math.round((b[0] - a[0]) / d);
@@ -152,8 +216,12 @@ final class Recorrido {
     synchronized int segundosCorriendo() { return (int) Math.round(msCorriendo / 1000.0); }
     /** Segundos entre la primera posición y la última: para las medias, sin contar la espera de señal. */
     synchronized int segundosConGps() {
-        return puntos.isEmpty() ? 0 : (int) Math.round((puntos.get(puntos.size() - 1).ms - puntos.get(0).ms) / 1000.0);
+        return muestras.isEmpty() ? 0 : (int) Math.round((muestras.get(muestras.size() - 1)[0] - muestras.get(0)[0]) / 1000.0);
     }
+
+    synchronized boolean doppler() { return doppler; }
+
+    synchronized List<long[]> muestras() { return new ArrayList<>(muestras); }
 
     synchronized List<Punto> puntos() { return new ArrayList<>(puntos); }
 
