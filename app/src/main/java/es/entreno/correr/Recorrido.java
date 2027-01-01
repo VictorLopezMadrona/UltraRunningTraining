@@ -13,12 +13,16 @@ final class Recorrido {
         final double lat, lon;
         final char tipo;
         final boolean corte; // no se une con el anterior: hubo una pausa
+        final long ms;       // tiempo de sesión, sin las pausas
+        final double metros; // distancia desde el principio
 
-        Punto(double lat, double lon, char tipo, boolean corte) {
+        Punto(double lat, double lon, char tipo, boolean corte, long ms, double metros) {
             this.lat = lat;
             this.lon = lon;
             this.tipo = tipo;
             this.corte = corte;
+            this.ms = ms;
+            this.metros = metros;
         }
     }
 
@@ -101,7 +105,7 @@ final class Recorrido {
         ultimaSenal = t;
         if (pausado) return;
         if (ancla == null) {
-            fijar(new Punto(lat, lon, tipo, corte), t);
+            fijar(new Punto(lat, lon, tipo, corte, activo(t), metros), t);
             corte = false;
             return;
         }
@@ -113,7 +117,13 @@ final class Recorrido {
         metros += d;
         actual.metros += d;
         if (tipo == Etapa.CORRER) metrosCorriendo += d;
-        fijar(new Punto(lat, lon, tipo, false), t);
+        fijar(new Punto(lat, lon, tipo, false, activo(t), metros), t);
+    }
+
+    /** Tiempo de sesión en el instante t. Nunca retrocede respecto al último punto. */
+    private long activo(long t) {
+        long a = Math.max(0, ms + t - desde);
+        return puntos.isEmpty() ? a : Math.max(a, puntos.get(puntos.size() - 1).ms);
     }
 
     private void fijar(Punto p, long t) {
@@ -140,6 +150,11 @@ final class Recorrido {
     synchronized double metrosCorriendo() { return metrosCorriendo; }
     synchronized int segundos() { return (int) Math.round(ms / 1000.0); }
     synchronized int segundosCorriendo() { return (int) Math.round(msCorriendo / 1000.0); }
+    /** Segundos entre la primera posición y la última: para las medias, sin contar la espera de señal. */
+    synchronized int segundosConGps() {
+        return puntos.isEmpty() ? 0 : (int) Math.round((puntos.get(puntos.size() - 1).ms - puntos.get(0).ms) / 1000.0);
+    }
+
     synchronized List<Punto> puntos() { return new ArrayList<>(puntos); }
 
     /** Solo los tramos en los que se ha estado al menos un segundo. */

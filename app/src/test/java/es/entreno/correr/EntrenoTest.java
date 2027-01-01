@@ -111,6 +111,10 @@ public class EntrenoTest {
         assertEquals(antes + 97, r.metros(), 8);
         assertEquals(340, r.segundos());
         assertTrue(r.puntos().get(n).corte);
+        // El tiempo de los puntos no cuenta la pausa.
+        assertEquals(301_000, r.puntos().get(n).ms);
+        assertEquals(r.metros(), r.puntos().get(r.puntos().size() - 1).metros, 0);
+        assertEquals(339, r.segundosConGps(), 3);
         assertFalse(r.puntos().get(n + 1).corte);
         List<Recorrido.Parcial> p = r.parciales();
         assertEquals(2, p.size()); // la calma acaba de empezar

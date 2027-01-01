@@ -8,7 +8,7 @@ Descarga `UltraTraining.apk` de la [última versión](../../releases/latest) y �
 
 ## GPS
 
-La app registra el recorrido, la distancia y el ritmo de cada sesión. Da permiso de ubicación precisa «mientras se usa la app» la primera vez. Sin permiso o sin señal, el temporizador funciona igual.
+La app registra el recorrido, la distancia y el ritmo de cada sesión, con gráficas en continuo, por tramo y por minuto. Da permiso de ubicación precisa «mientras se usa la app» la primera vez. Sin permiso o sin señal, el temporizador funciona igual.
 
 Las salidas se guardan solo en el móvil, sin copia en la nube: se pierden al desinstalar la app. El mapa de fondo es opcional y se descarga de OpenStreetMap.
 
