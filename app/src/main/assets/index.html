@@ -53,6 +53,9 @@ main{max-width:560px;margin:auto;padding:20px 20px 40px}
 #marcha .tira i:not(.C){align-self:end;height:50%}
 #marcha .tira i.ya{opacity:1}
 #marcha .tira i.ahora{opacity:1;outline:2px solid;outline-offset:2px}
+#gps{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px}
+#gps b{display:block;font-size:34px;line-height:1.1}
+#sinGps{margin-bottom:18px;font-weight:500}
 .botones{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .botones button{min-height:64px;border:2px solid;border-radius:6px;font-weight:700;font-size:18px}
 #pausa{grid-column:1/-1;background:var(--tinta);color:#fff;border-color:var(--tinta);min-height:76px;font-size:22px}
@@ -72,7 +75,21 @@ textarea{height:300px;font-family:monospace;font-size:15px;line-height:1.5;white
 .error{color:var(--mal)!important;font-weight:500}
 #fin{min-height:100vh;display:flex;flex-direction:column;justify-content:center}
 #fin h1{font-size:52px}
-#fin p{font-size:20px;margin-bottom:28px}
+#finTexto{font-size:20px;margin-bottom:28px}
+#fin.conSalida{min-height:0;display:block}
+#salidas h1,#salida h1{font-size:36px;line-height:1.05;margin:8px 0 20px}
+#salidas .fila{grid-template-columns:92px 1fr auto}
+.datos{display:grid;grid-template-columns:1fr 1fr;gap:18px 12px;margin:0 0 24px}
+.datos dt{color:var(--gris);font-size:15px}
+.datos dd{margin:0;font-size:32px;line-height:1.1}
+.datos small{font-size:18px}
+.mapa{position:relative;height:320px;overflow:hidden;background:#eef1f5;border-radius:6px}
+.mapa img{position:absolute;width:256px;height:256px}
+.mapa svg{position:absolute;inset:0;width:100%;height:100%}
+.mapa span{position:absolute;right:0;bottom:0;background:rgba(255,255,255,.85);color:var(--tinta);font-size:12px;padding:2px 6px}
+.leyenda{display:flex;gap:18px;color:var(--gris);font-size:15px;margin:10px 0 4px}
+.leyenda i{display:inline-block;width:18px;height:8px;margin-right:6px;border:1px solid var(--tinta)}
+.nota{color:var(--gris);font-size:15px;margin-bottom:24px}
 dialog{border:0;border-radius:8px;padding:24px;width:calc(100% - 40px);max-width:400px;color:var(--tinta)}
 dialog::backdrop{background:rgba(16,24,40,.6)}
 dialog p{font-size:19px;font-weight:500;margin-bottom:18px}
@@ -85,13 +102,21 @@ dialog .pila button{width:100%}
 <main id="inicio">
   <section id="hoy"></section>
   <section id="lista"></section>
-  <button class="texto" id="irAjustes" style="margin-top:22px">Plan y ajustes</button>
+  <div style="display:flex;gap:28px;margin-top:22px">
+    <button class="texto" id="irSalidas">Mis salidas</button>
+    <button class="texto" id="irAjustes">Plan y ajustes</button>
+  </div>
 </main>
 
 <div id="marcha" hidden>
   <h1 id="tipo"></h1>
   <p id="serie"></p>
   <div id="reloj" class="num" role="timer"></div>
+  <div id="gps" hidden>
+    <div><b class="num" id="distancia"></b>km</div>
+    <div><b class="num" id="ritmo"></b>min/km</div>
+  </div>
+  <p id="sinGps" hidden></p>
   <p id="luego"></p>
   <p id="queda"></p>
   <div class="tira" id="tiraMarcha" aria-hidden="true"></div>
@@ -105,7 +130,21 @@ dialog .pila button{width:100%}
 <main id="fin" hidden>
   <h1 id="finTitulo"></h1>
   <p id="finTexto"></p>
+  <div id="finSalida"></div>
   <button class="principal" id="finVolver">Volver al plan</button>
+</main>
+
+<main id="salidas" hidden>
+  <button class="texto" id="volverInicio">Volver</button>
+  <h1>Mis salidas</h1>
+  <div id="listaSalidas"></div>
+</main>
+
+<main id="salida" hidden>
+  <button class="texto" id="volverSalidas">Volver</button>
+  <h1 id="salidaTitulo"></h1>
+  <div id="salidaDatos"></div>
+  <button class="texto error" id="borrar">Borrar esta salida</button>
 </main>
 
 <main id="ajustes" hidden>
@@ -113,15 +152,16 @@ dialog .pila button{width:100%}
   <h1>Plan y ajustes</h1>
 
   <h2 style="margin-top:0">Antes de salir</h2>
-  <p>Dura un minuto. Bloquea la pantalla y comprueba que oyes los avisos.</p>
+  <p>Dura un minuto. Bloquea la pantalla y comprueba que oyes los avisos. Al aire libre, comprueba también el GPS.</p>
   <button class="borde" id="probar">Probar avisos</button>
 
-  <h2>Calentamiento y voz</h2>
+  <h2>Durante la sesión</h2>
   <div class="dos">
     <div><label for="calentar">Calentar (min)</label><input type="number" inputmode="numeric" id="calentar" min="0" max="60"></div>
     <div><label for="calma">Calma final (min)</label><input type="number" inputmode="numeric" id="calma" min="0" max="60"></div>
   </div>
   <label class="marca"><input type="checkbox" id="voz"> Decir cada tramo en voz alta</label>
+  <label class="marca"><input type="checkbox" id="usarGps"> Registrar el recorrido con GPS</label>
 
   <h2>Tu plan</h2>
   <p id="origen"></p>
@@ -185,7 +225,7 @@ function resumen(etapas) {
 
 function ver(v) {
   vista = v;
-  for (const id of ['inicio', 'marcha', 'fin', 'ajustes']) $(id).hidden = id !== v;
+  for (const id of ['inicio', 'marcha', 'fin', 'salidas', 'salida', 'ajustes']) $(id).hidden = id !== v;
   if (v !== 'marcha') pintarBarra('#ffffff', true);
   scrollTo(0, 0);
 }
@@ -252,6 +292,12 @@ function pintarMarcha(s) {
   $('serie').textContent = s.pausado ? 'En pausa' : x.t === 'K' ? 'Andando a buen paso' : x.t === 'F' ? 'Andando suave' : total > 1 ? `Serie ${n} de ${total}` : '';
   $('reloj').textContent = reloj(seg);
   $('reloj').classList.toggle('largo', seg >= 3600);
+  const g = s.gps, fallo = {apagado: 'La ubicación del móvil está apagada', buscando: g.m ? '' : 'Buscando señal GPS…'}[g.estado];
+  $('gps').hidden = g.estado === 'no' || !!fallo;
+  $('sinGps').hidden = !fallo;
+  $('sinGps').textContent = fallo || '';
+  $('distancia').textContent = km(g.m || 0);
+  $('ritmo').textContent = g.ritmo ? paso(g.ritmo) : '–';
   const sig = e[s.indice + 1];
   $('luego').textContent = sig ? `Después: ${NOMBRE[sig.t].toLowerCase()} ${reloj(sig.s)}` : 'Último tramo';
   duracionUltima = Math.round(s.avance / 1000);
@@ -265,21 +311,30 @@ function pintarMarcha(s) {
 }
 $('pausa').onclick = () => { A.orden('pausa'); setTimeout(mirar, 60); };
 $('saltar').onclick = () => { A.orden('saltar'); setTimeout(mirar, 60); };
-$('parar').onclick = () => preguntar('¿Terminar ya? La sesión quedará pendiente.', 'Terminar', () => A.orden('parar'));
+$('parar').onclick = () => preguntar('¿Terminar ya? La sesión quedará pendiente en el plan.', 'Terminar', () => A.orden('parar'));
 
 function mirar() {
   const s = JSON.parse(A.estado());
   if (s.activo) return pintarMarcha(s);
-  if (s.terminada !== undefined) {
+  if (s.cierre) {
+    const c = s.cierre;
     A.vista();
     if ($('dialogo').open) $('dialogo').close();
-    const prueba = s.terminada === '', x = datos.sesiones.find(y => y.fecha === s.terminada);
-    $('finTitulo').textContent = prueba ? 'Prueba terminada' : 'Hecho';
-    $('finTexto').textContent = prueba ? 'Si has oído los avisos con la pantalla bloqueada, ya puedes salir a correr.'
+    const prueba = c.fecha === '', x = datos.sesiones.find(y => y.fecha === c.fecha);
+    $('finTitulo').textContent = prueba ? 'Prueba terminada' : c.completa ? 'Hecho' : 'Parada antes de tiempo';
+    $('finTexto').textContent = prueba ? 'Si has oído los avisos con la pantalla bloqueada, ya puedes salir a correr.' + ({
+        ok: ' El GPS también funciona.',
+        buscando: ' El GPS no tenía señal. Es normal bajo techo: repite la prueba en la calle.',
+        apagado: ' La ubicación del móvil está apagada: enciéndela para registrar el recorrido.'}[c.gps] || '')
+      : !c.completa ? 'La sesión sigue pendiente en el plan, pero la salida está guardada.'
       : x ? `${mayus(fecha(x.fecha, {weekday: 'long', day: 'numeric', month: 'long'}))}: sesión completada.` : 'Sesión completada.';
+    const r = c.salida && A.salida(c.salida);
+    $('fin').classList.toggle('conSalida', !!r);
+    $('finSalida').innerHTML = '';
     elegida = null;
     cargar();
     ver('fin');
+    if (r) pintarSalida($('finSalida'), JSON.parse(r));
   } else if (vista === 'marcha') {
     if ($('dialogo').open) $('dialogo').close();
     cargar();
@@ -288,10 +343,114 @@ function mirar() {
 }
 $('finVolver').onclick = () => ver('inicio');
 
+/* Salidas */
+const km = m => (m / 1000).toLocaleString('es-ES', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const paso = s => s < 3600 ? reloj(Math.round(s)) : '–';
+const ritmoMedio = (s, m) => m >= 50 ? paso(s / m * 1000) : '–';
+let salidaVista, mapaPedido = null;
+
+function verSalidas() {
+  const l = JSON.parse(A.salidas());
+  $('listaSalidas').innerHTML = l.length ? l.map(s => {
+    const d = new Date(+s.id);
+    return `<button class="fila" data-id="${esc(s.id)}">
+      <span class="dia">${mayus(d.toLocaleDateString('es-ES', {weekday: 'short'}).replace('.', ''))} ${d.toLocaleDateString('es-ES', {day: 'numeric', month: 'short'}).replace('.', '')}</span>
+      <span>${km(s.m)} km<small style="margin-top:0">${reloj(s.seg)}${s.completa ? '' : ', sin completar'}</small></span>
+      <span>${ritmoMedio(s.seg, s.m)} /km</span></button>`;
+  }).join('') : '<p class="total">Aquí aparecerán tus sesiones con distancia, ritmo y recorrido.</p>';
+  ver('salidas');
+}
+$('irSalidas').onclick = verSalidas;
+$('volverInicio').onclick = () => ver('inicio');
+$('volverSalidas').onclick = verSalidas;
+$('listaSalidas').onclick = ev => {
+  const f = ev.target.closest('.fila'), r = f && A.salida(f.dataset.id);
+  if (!f) return;
+  if (!r) return avisar('No se ha podido abrir esta salida.', true);
+  salidaVista = f.dataset.id;
+  const d = new Date(+salidaVista);
+  $('salidaTitulo').textContent = mayus(d.toLocaleDateString('es-ES', {weekday: 'long', day: 'numeric', month: 'long'}));
+  ver('salida');
+  pintarSalida($('salidaDatos'), JSON.parse(r));
+};
+$('borrar').onclick = () => preguntar('¿Borrar esta salida? No se puede recuperar.', 'Borrar', () => { A.borrarSalida(salidaVista); verSalidas(); });
+
+function pintarSalida(caja, s) {
+  const dato = (n, v, u) => `<div><dt>${n}</dt><dd class="num">${v} <small>${u}</small></dd></div>`;
+  caja.innerHTML = `<dl class="datos">
+      ${dato('Distancia', km(s.m), 'km')}${dato('Tiempo', reloj(s.seg), '')}
+      ${dato('Corriendo', km(s.mC), 'km')}${dato('Tiempo corriendo', reloj(s.segC), '')}
+      ${dato('Ritmo corriendo', ritmoMedio(s.segC, s.mC), 'min/km')}${dato('Ritmo total', ritmoMedio(s.seg, s.m), 'min/km')}
+    </dl>
+    <div class="mapa"></div>
+    <p class="leyenda"><span><i style="background:var(--corre)"></i>Corriendo</span><span><i style="background:var(--anda)"></i>Andando</span></p>
+    <button class="texto verMapa">Ver sobre el mapa</button>
+    <p class="nota">El mapa se descarga de OpenStreetMap, que sabrá qué zona consultas, pero no tu recorrido.</p>`;
+  const mapa = caja.querySelector('.mapa'), vistaMapa = pintarRecorrido(mapa, s.puntos);
+  caja.querySelector('.verMapa').onclick = ev => {
+    ev.target.hidden = caja.querySelector('.nota').hidden = true;
+    ponerMapa(mapa, vistaMapa);
+  };
+}
+
+/* Proyección de los mapas web: píxeles del mundo entero con zoom z */
+function proyectar(lat, lon, z) {
+  const n = 256 * 2 ** z, f = Math.sin(lat * Math.PI / 180);
+  return [(lon + 180) / 360 * n, (0.5 - Math.log((1 + f) / (1 - f)) / (4 * Math.PI)) * n];
+}
+function pintarRecorrido(mapa, puntos) {
+  const an = mapa.clientWidth, al = mapa.clientHeight, margen = 24;
+  let z = 18, p, x0, x1, y0, y1;
+  do {
+    z--;
+    p = puntos.map(q => proyectar(q[0], q[1], z));
+    x0 = y0 = Infinity; x1 = y1 = -Infinity;
+    for (const [x, y] of p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  } while (z > 2 && (x1 - x0 > an - 2 * margen || y1 - y0 > al - 2 * margen));
+  const ox = Math.round((x0 + x1 - an) / 2), oy = Math.round((y0 + y1 - al) / 2);
+  const c = p.map(([x, y]) => (x - ox).toFixed(1) + ' ' + (y - oy).toFixed(1));
+  /* Cada trozo va del punto anterior al actual, con el color del actual */
+  let borde = '', color = {corre: '', anda: ''}, antes = '';
+  for (let i = 1; i < c.length; i++) {
+    if (puntos[i][3]) { antes = ''; continue; }
+    const t = puntos[i][2] === 'C' ? 'corre' : 'anda', seguido = antes === t;
+    borde += (antes ? '' : 'M' + c[i - 1]) + 'L' + c[i];
+    color[t] += (seguido ? '' : 'M' + c[i - 1]) + 'L' + c[i];
+    antes = t;
+  }
+  const trazo = (d, col, w) => `<path d="${d}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const marca = (q, relleno) => { const [x, y] = q.split(' '); return `<circle cx="${x}" cy="${y}" r="7" fill="${relleno}" stroke="#101828" stroke-width="3"/>`; };
+  mapa.innerHTML = '<svg role="img" aria-label="Recorrido de la salida">' + trazo(borde, '#101828', 8) + trazo(color.anda, 'var(--anda)', 5)
+    + trazo(color.corre, 'var(--corre)', 5) + marca(c[0], '#fff') + marca(c[c.length - 1], '#101828') + '</svg>';
+  return {z, ox, oy, an, al};
+}
+function ponerMapa(mapa, {z, ox, oy, an, al}) {
+  mapaPedido = {mapa, ox, oy, fallos: 0};
+  mapa.insertAdjacentHTML('beforeend', '<span>© colaboradores de OpenStreetMap</span>');
+  for (let x = Math.floor(ox / 256); x * 256 < ox + an; x++)
+    for (let y = Math.floor(oy / 256); y * 256 < oy + al; y++) A.mosaico(z, x, y);
+}
+/* La llama la app con «z/x/y» y la imagen, o sin imagen si ha fallado */
+function mosaico(respuesta) {
+  const [clave, imagen] = respuesta.split(' '), m = mapaPedido;
+  if (!m || !m.mapa.isConnected) return;
+  if (!imagen) {
+    if (!m.fallos++) avisar('No se ha podido descargar el mapa. Revisa la conexión.', true);
+    return;
+  }
+  const [, x, y] = clave.split('/').map(Number), i = new Image();
+  i.alt = '';
+  i.src = imagen;
+  i.style.left = x * 256 - m.ox + 'px';
+  i.style.top = y * 256 - m.oy + 'px';
+  m.mapa.prepend(i);
+}
+
 function cargarAjustes() {
   $('calentar').value = datos.calentar;
   $('calma').value = datos.calma;
   $('voz').checked = datos.voz;
+  $('usarGps').checked = datos.gps;
   $('enlace').value = datos.enlace;
   $('tabla').value = datos.csv;
   $('errorTabla').hidden = true;
@@ -302,10 +461,10 @@ $('irAjustes').onclick = () => { cargarAjustes(); ver('ajustes'); };
 $('volver').onclick = () => { cargar(); ver('inicio'); };
 const guardarAjustes = () => {
   const n = (id, antes) => $(id).value === '' ? antes : Math.max(0, Math.min(60, Math.round(+$(id).value) || 0));
-  A.ajustes(n('calentar', datos.calentar), n('calma', datos.calma), $('voz').checked);
+  A.ajustes(n('calentar', datos.calentar), n('calma', datos.calma), $('voz').checked, $('usarGps').checked);
   datos = JSON.parse(A.datos());
 };
-for (const id of ['calentar', 'calma', 'voz']) $(id).onchange = guardarAjustes;
+for (const id of ['calentar', 'calma', 'voz', 'usarGps']) $(id).onchange = guardarAjustes;
 $('probar').onclick = () => A.empezar('');
 $('archivo').onclick = () => A.abrirArchivo();
 $('usarEnlace').onclick = () => { avisar('Descargando el plan…'); A.usarEnlace($('enlace').value.trim()); };
@@ -336,6 +495,8 @@ function planSincronizado(error) {
 }
 function atras() {
   if ($('dialogo').open) { $('dialogo').close(); return true; }
+  if (vista === 'salida') { verSalidas(); return true; }
+  if (vista === 'salidas') { ver('inicio'); return true; }
   if (vista === 'ajustes' || vista === 'fin') { cargar(); ver('inicio'); return true; }
   return false;
 }

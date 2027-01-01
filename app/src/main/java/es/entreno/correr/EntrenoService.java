@@ -1,5 +1,6 @@
 package es.entreno.correr;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -7,11 +8,17 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -20,6 +27,7 @@ import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.speech.tts.TextToSpeech;
+import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 import org.json.JSONException;
@@ -32,7 +40,8 @@ public class EntrenoService extends Service {
     private static final int ID = 1;
 
     private static volatile EntrenoService activo;
-    private static volatile String terminada; // fecha de la sesión recién acabada, "" si era la prueba
+    private static volatile JSONObject cierre; // lo que la pantalla debe mostrar de la sesión recién acabada
+    private static final int METROS_MIN = 50;   // con menos no se guarda la salida
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Runnable tic = this::tic;
@@ -47,22 +56,41 @@ public class EntrenoService extends Service {
     private TextToSpeech tts;
     private AudioManager audio;
     private AudioFocusRequest foco;
+    private volatile Recorrido recorrido;
+    private volatile String gps = "no"; // no, apagado o si
+    private String salida;
+    private long guardado;
+    private final LocationListener posiciones = new LocationListener() {
+        @Override public void onLocationChanged(Location l) { posicion(l); }
+        // Obligatorios en Android 10 y anteriores.
+        @Override public void onStatusChanged(String p, int s, Bundle b) { }
+        @Override public void onProviderEnabled(String p) { gps = "si"; }
+        @Override public void onProviderDisabled(String p) { gps = "apagado"; }
+    };
 
     /** Estado para la pantalla. Se llama desde el hilo del WebView. */
     static JSONObject estado() throws JSONException {
         JSONObject o = new JSONObject();
-        String fin = terminada;
-        if (fin != null) o.put("terminada", fin);
+        JSONObject fin = cierre;
+        if (fin != null) o.put("cierre", fin);
         EntrenoService s = activo;
         Motor m = s == null ? null : s.motor;
         long t = SystemClock.elapsedRealtime();
         if (m == null || fin != null || m.terminado(t)) return o.put("activo", false);
         return o.put("activo", true).put("fecha", s.fecha).put("indice", m.indice(t))
                 .put("restante", m.restante(t)).put("avance", m.avance(t))
-                .put("pausado", m.pausado()).put("etapas", Datos.json(m.etapas));
+                .put("pausado", m.pausado()).put("etapas", Datos.json(m.etapas)).put("gps", s.gps(t));
     }
 
-    static void vista() { terminada = null; }
+    static void vista() { cierre = null; }
+
+    private JSONObject gps(long t) throws JSONException {
+        Recorrido r = recorrido;
+        JSONObject o = new JSONObject();
+        if (r == null || gps.equals("no")) return o.put("estado", "no");
+        return o.put("estado", gps.equals("apagado") ? "apagado" : r.haySenal(t) ? "ok" : "buscando")
+                .put("m", r.metros()).put("ritmo", r.ritmo(t));
+    }
 
     @Override
     public void onCreate() {
@@ -102,7 +130,7 @@ public class EntrenoService extends Service {
                 motor = null;
             }
             if (motor == null) empezar(i.getStringExtra("fecha"), t);
-            else startForeground(ID, aviso(t));
+            else primerPlano(t);
         } else if (motor == null) {
             stopSelf();
         } else if (finalizando) {
@@ -110,9 +138,11 @@ public class EntrenoService extends Service {
         } else if (PAUSA.equals(accion)) {
             if (motor.pausado()) {
                 motor.seguir(t);
+                recorrido.seguir(t);
                 despierto.acquire(12 * 3600_000L);
             } else {
                 motor.pausar(t);
+                recorrido.pausar(t);
                 despierto.release();
             }
             notificar(t);
@@ -121,6 +151,7 @@ public class EntrenoService extends Service {
             motor.saltar(t);
             tic();
         } else if (PARAR.equals(accion)) {
+            cerrar(false, t);
             stopSelf();
         }
         return START_NOT_STICKY;
@@ -132,13 +163,90 @@ public class EntrenoService extends Service {
         List<Etapa> etapas = fecha.isEmpty() ? Datos.prueba() : d.sesion(fecha);
         if (etapas == null) etapas = Datos.prueba();
         voz = d.voz();
-        terminada = null;
+        cierre = null;
         motor = new Motor(etapas, t);
+        recorrido = new Recorrido(etapas.get(0).tipo, t);
+        salida = String.valueOf(System.currentTimeMillis());
+        guardado = t;
+        gps = d.gps() && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED ? "si" : "no";
         activo = this;
-        startForeground(ID, aviso(t));
+        primerPlano(t);
+        escucharGps();
         despierto.acquire(12 * 3600_000L);
         // Un margen para que arranque la voz del primer aviso.
         h.postDelayed(tic, 600);
+    }
+
+    /** Con el tipo «location», Android deja seguir leyendo el GPS con la pantalla apagada. */
+    private void primerPlano(long t) {
+        Notification n = aviso(t);
+        if (Build.VERSION.SDK_INT < 29) {
+            startForeground(ID, n);
+            return;
+        }
+        int reloj = Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0;
+        if (!gps.equals("no")) {
+            try {
+                startForeground(ID, n, reloj | ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+                return;
+            } catch (RuntimeException e) {
+                gps = "no"; // lo importante es el temporizador
+            }
+        }
+        startForeground(ID, n, reloj);
+    }
+
+    private void escucharGps() {
+        LocationManager l = getSystemService(LocationManager.class);
+        l.removeUpdates(posiciones);
+        if (gps.equals("no")) return;
+        try {
+            gps = l.isProviderEnabled(LocationManager.GPS_PROVIDER) ? "si" : "apagado";
+            l.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, posiciones, Looper.getMainLooper());
+        } catch (SecurityException | IllegalArgumentException e) {
+            gps = "no"; // sin permiso, o el móvil no tiene GPS
+        }
+    }
+
+    private void posicion(Location l) {
+        Recorrido r = recorrido;
+        if (r == null || finalizando || !l.hasAccuracy()) return;
+        gps = "si";
+        r.posicion(l.getLatitude(), l.getLongitude(), l.getAccuracy(),
+                l.hasSpeed() ? l.getSpeed() : Double.NaN, l.getElapsedRealtimeNanos() / 1_000_000);
+        // Copia cada minuto, por si el sistema cierra la app a mitad.
+        long t = SystemClock.elapsedRealtime();
+        if (t - guardado >= 60_000) {
+            guardado = t;
+            r.tramo(motor.etapas.get(Math.max(0, ultima)).tipo, t);
+            guardar(false);
+        }
+    }
+
+    private boolean guardar(boolean completa) {
+        if (fecha.isEmpty() || recorrido.metros() < METROS_MIN) return false;
+        try {
+            new Salidas(this).guardar(salida, fecha, completa, recorrido);
+            return true;
+        } catch (IOException | JSONException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Guarda la salida y deja el resumen listo para la pantalla. */
+    private void cerrar(boolean completa, long t) {
+        getSystemService(LocationManager.class).removeUpdates(posiciones);
+        recorrido.pausar(t);
+        boolean guardada = guardar(completa);
+        if (!completa && !guardada) return; // parada sin nada que enseñar: vuelve al plan
+        try {
+            JSONObject o = new JSONObject().put("fecha", fecha).put("completa", completa)
+                    .put("gps", gps(t).getString("estado"));
+            cierre = guardada ? o.put("salida", salida) : o;
+        } catch (JSONException e) {
+            cierre = null;
+        }
     }
 
     private void tic() {
@@ -153,6 +261,7 @@ public class EntrenoService extends Service {
         if (i != ultima) {
             ultima = i;
             ultimoPitido = -1;
+            recorrido.tramo(motor.etapas.get(i).tipo, t);
             anunciar(motor.etapas.get(i).tipo, Textos.anuncio(motor.etapas, i));
             notificar(t);
         }
@@ -170,9 +279,11 @@ public class EntrenoService extends Service {
     private void acabar() {
         finalizando = true;
         if (!fecha.isEmpty()) new Datos(this).marcar(fecha, true);
-        terminada = fecha;
-        notificar(SystemClock.elapsedRealtime());
-        anunciar(Etapa.CALMA, fecha.isEmpty() ? "Prueba terminada." : "Entrenamiento terminado. ¡Buen trabajo!");
+        long t = SystemClock.elapsedRealtime();
+        cerrar(true, t);
+        notificar(t);
+        anunciar(Etapa.CALMA, fecha.isEmpty() ? "Prueba terminada." : "Entrenamiento terminado."
+                + (recorrido.metros() < METROS_MIN ? "" : " " + Textos.distancia(recorrido.metros())) + " ¡Buen trabajo!");
         h.postDelayed(this::stopSelf, 7000); // deja acabar la frase
     }
 
@@ -253,6 +364,7 @@ public class EntrenoService extends Service {
     public void onDestroy() {
         h.removeCallbacksAndMessages(null);
         if (activo == this) activo = null;
+        getSystemService(LocationManager.class).removeUpdates(posiciones);
         motor = null;
         if (despierto.isHeld()) despierto.release();
         soltarAudio();

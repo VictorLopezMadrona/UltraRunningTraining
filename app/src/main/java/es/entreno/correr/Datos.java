@@ -2,6 +2,7 @@ package es.entreno.correr;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Base64;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -48,8 +49,11 @@ final class Datos {
     int calma() { return p.getInt("calma", 5); }
     boolean voz() { return p.getBoolean("voz", true); }
 
-    void ajustes(int calentar, int calma, boolean voz) {
-        p.edit().putInt("calentar", limite(calentar)).putInt("calma", limite(calma)).putBoolean("voz", voz).apply();
+    boolean gps() { return p.getBoolean("gps", true); }
+
+    void ajustes(int calentar, int calma, boolean voz, boolean gps) {
+        p.edit().putInt("calentar", limite(calentar)).putInt("calma", limite(calma)).putBoolean("voz", voz)
+                .putBoolean("gps", gps).apply();
     }
 
     private static int limite(int min) { return Math.max(0, Math.min(60, min)); }
@@ -103,7 +107,7 @@ final class Datos {
     JSONObject json() throws JSONException {
         JSONObject o = new JSONObject()
                 .put("csv", csv()).put("enlace", enlace()).put("enlaceInicial", ENLACE_INICIAL)
-                .put("calentar", calentar()).put("calma", calma()).put("voz", voz());
+                .put("calentar", calentar()).put("calma", calma()).put("voz", voz()).put("gps", gps());
         JSONArray sesiones = new JSONArray();
         Set<String> hechas = p.getStringSet("hechas", new HashSet<>());
         try {
@@ -116,6 +120,23 @@ final class Datos {
             o.put("error", e.getMessage());
         }
         return o.put("sesiones", sesiones);
+    }
+
+    /** Un cuadro del mapa de OpenStreetMap, como data URI. */
+    static String mosaico(int z, int x, int y) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(
+                "https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png").openConnection();
+        try {
+            c.setConnectTimeout(10_000);
+            c.setReadTimeout(10_000);
+            c.setRequestProperty("User-Agent", "UltraRunningTraining (Android)");
+            if (c.getResponseCode() != 200) throw new IOException("mapa");
+            try (InputStream in = c.getInputStream()) {
+                return "data:image/png;base64," + Base64.encodeToString(bytes(in), Base64.NO_WRAP);
+            }
+        } finally {
+            c.disconnect();
+        }
     }
 
     static String descargar(String enlace) throws IOException {
@@ -136,12 +157,16 @@ final class Datos {
     }
 
     static String texto(InputStream in) throws IOException {
+        return new String(bytes(in), StandardCharsets.UTF_8);
+    }
+
+    private static byte[] bytes(InputStream in) throws IOException {
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         byte[] t = new byte[8192];
         for (int n; (n = in.read(t)) > 0; ) {
             b.write(t, 0, n);
-            if (b.size() > MAX_BYTES) throw new IOException("El archivo es demasiado grande para ser un plan.");
+            if (b.size() > MAX_BYTES) throw new IOException("El archivo es demasiado grande.");
         }
-        return new String(b.toByteArray(), StandardCharsets.UTF_8);
+        return b.toByteArray();
     }
 }

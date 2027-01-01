@@ -24,6 +24,11 @@ final class Textos {
         return b.toString();
     }
 
+    static String distancia(double metros) {
+        if (metros < 1000) return Math.round(metros / 10) * 10 + " metros.";
+        return String.format(new java.util.Locale("es", "ES"), "%.1f", metros / 1000) + " kilómetros.";
+    }
+
     static String anuncio(List<Etapa> etapas, int indice) {
         Etapa e = etapas.get(indice);
         String texto = nombre(e.tipo) + ", " + duracion(e.segundos) + ".";

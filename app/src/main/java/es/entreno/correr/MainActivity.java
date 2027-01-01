@@ -7,14 +7,18 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.net.http.HttpResponseCache;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONException;
@@ -34,6 +38,12 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         datos = new Datos(this);
+        try {
+            // Los cuadros del mapa ya descargados no se vuelven a pedir.
+            HttpResponseCache.install(new File(getCacheDir(), "mapa"), 20_000_000);
+        } catch (IOException e) {
+            // Sin caché también funciona.
+        }
         web = new WebView(this);
         web.setBackgroundColor(Color.WHITE);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -67,6 +77,10 @@ public class MainActivity extends Activity {
         });
     }
 
+    private boolean falta(String permiso) {
+        return checkSelfPermission(permiso) != PackageManager.PERMISSION_GRANTED;
+    }
+
     private void lanzar(String fecha) {
         startForegroundService(new Intent(this, EntrenoService.class)
                 .setAction(EntrenoService.EMPEZAR).putExtra("fecha", fecha));
@@ -74,7 +88,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int codigo, String[] permisos, int[] r) {
-        // Aunque no dé permiso, el temporizador funciona: solo falta el aviso en pantalla.
+        // Aunque no dé permiso, el temporizador funciona: solo falta el aviso en pantalla o el recorrido.
         if (codigo == PERMISO && pendiente != null) lanzar(pendiente);
         pendiente = null;
     }
@@ -110,10 +124,17 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void empezar(String fecha) {
             runOnUiThread(() -> {
-                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                        != PackageManager.PERMISSION_GRANTED) {
+                List<String> faltan = new ArrayList<>();
+                if (Build.VERSION.SDK_INT >= 33 && falta(Manifest.permission.POST_NOTIFICATIONS)) {
+                    faltan.add(Manifest.permission.POST_NOTIFICATIONS);
+                }
+                if (datos.gps() && falta(Manifest.permission.ACCESS_FINE_LOCATION)) {
+                    faltan.add(Manifest.permission.ACCESS_FINE_LOCATION);
+                    faltan.add(Manifest.permission.ACCESS_COARSE_LOCATION); // Android exige pedirlos juntos
+                }
+                if (!faltan.isEmpty()) {
                     pendiente = fecha;
-                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, PERMISO);
+                    requestPermissions(faltan.toArray(new String[0]), PERMISO);
                 } else {
                     lanzar(fecha);
                 }
@@ -129,7 +150,37 @@ public class MainActivity extends Activity {
         public void marcar(String fecha, boolean hecha) { datos.marcar(fecha, hecha); }
 
         @JavascriptInterface
-        public void ajustes(int calentar, int calma, boolean voz) { datos.ajustes(calentar, calma, voz); }
+        public void ajustes(int calentar, int calma, boolean voz, boolean gps) {
+            datos.ajustes(calentar, calma, voz, gps);
+        }
+
+        @JavascriptInterface
+        public String salidas() { return new Salidas(MainActivity.this).lista().toString(); }
+
+        /** La salida con su recorrido, o una cadena vacía si no se puede leer. */
+        @JavascriptInterface
+        public String salida(String id) {
+            try {
+                return new Salidas(MainActivity.this).leer(id, true).toString();
+            } catch (IOException | JSONException | RuntimeException e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public void borrarSalida(String id) { new Salidas(MainActivity.this).borrar(id); }
+
+        @JavascriptInterface
+        public void mosaico(int z, int x, int y) {
+            fondo.execute(() -> {
+                String clave = z + "/" + x + "/" + y;
+                try {
+                    js("mosaico", clave + " " + Datos.mosaico(z, x, y));
+                } catch (IOException | RuntimeException e) {
+                    js("mosaico", clave);
+                }
+            });
+        }
 
         /** Devuelve el error, o una cadena vacía si se ha guardado. */
         @JavascriptInterface

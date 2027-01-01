@@ -76,11 +76,66 @@ public class EntrenoTest {
         assertEquals(4, m.indice(9_000_000));
     }
 
+    /** Corre en línea recta hacia el norte, una posición por segundo. */
+    private static long recta(Recorrido r, double[] lat, long t, int seg, double v) {
+        for (int i = 0; i < seg; i++) {
+            t += 1000;
+            lat[0] += v / 111_194.93;
+            r.posicion(lat[0], 5, 6, v, t);
+        }
+        return t;
+    }
+
+    @Test public void recorridoMideDistanciaTiempoYRitmo() {
+        Recorrido r = new Recorrido(Etapa.ANDAR, 0);
+        double[] lat = {43};
+        r.posicion(lat[0], 5, 6, 0, 0);
+        long t = recta(r, lat, 0, 100, 1.5);
+        assertEquals(667, r.ritmo(t), 15);
+        r.tramo(Etapa.CORRER, t);
+        t = recta(r, lat, t, 200, 2.5);
+        assertEquals(400, r.ritmo(t), 10);
+        r.pausar(t);
+        assertEquals(650, r.metros(), 8);
+        assertEquals(500, r.metrosCorriendo(), 8);
+        assertEquals(300, r.segundos());
+        assertEquals(200, r.segundosCorriendo());
+        // Lo que se ande en la pausa no cuenta, ni une el trazado.
+        t = recta(r, lat, t, 60, 1.5);
+        assertEquals(0, r.ritmo(t));
+        r.seguir(t);
+        double antes = r.metros();
+        int n = r.puntos().size();
+        t = recta(r, lat, t, 40, 2.5);
+        r.tramo(Etapa.CALMA, t);
+        assertEquals(antes + 97, r.metros(), 8);
+        assertEquals(340, r.segundos());
+        assertTrue(r.puntos().get(n).corte);
+        assertFalse(r.puntos().get(n + 1).corte);
+        assertTrue(r.haySenal(t));
+        assertFalse(r.haySenal(t + 20_000));
+    }
+
+    @Test public void recorridoIgnoraElRuidoDelGps() {
+        Recorrido r = new Recorrido(Etapa.CORRER, 0);
+        r.posicion(43, 5, 80, 2, 0); // demasiado imprecisa
+        assertTrue(r.puntos().isEmpty());
+        r.posicion(43, 5, 5, Double.NaN, 1000);
+        r.posicion(43.00002, 5, 5, Double.NaN, 2000);  // 2 m: ruido
+        r.posicion(43.0002, 5, 5, 0.1, 30_000);        // 22 m, pero el GPS dice que está quieto
+        r.posicion(43.01, 5, 5, Double.NaN, 31_000);   // salto de más de 1 km
+        assertEquals(0, r.metros(), 0);
+        r.posicion(43.0005, 5, 5, Double.NaN, 40_000);
+        assertEquals(55.6, r.metros(), 0.5);
+    }
+
     @Test public void frases() throws Exception {
         List<Etapa> l = Plan.leer("2027-01-05,2,1:00,1:30").get("2027-01-05");
         assertEquals("Corre, un minuto. Serie 1 de 2.", Textos.anuncio(l, 0));
         assertEquals("Anda, un minuto y 30 segundos.", Textos.anuncio(l, 1));
         assertEquals("Corre, un minuto. Última serie.", Textos.anuncio(l, 2));
+        assertEquals("3,4 kilómetros.", Textos.distancia(3390));
+        assertEquals("850 metros.", Textos.distancia(852));
         assertEquals("una hora y 5 minutos", Textos.duracion(3900));
     }
 }
