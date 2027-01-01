@@ -235,6 +235,17 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** Devuelve si se ha guardado. */
+        @JavascriptInterface
+        public boolean comentar(String id, String texto) {
+            try {
+                new Salidas(MainActivity.this).comentar(id, texto);
+                return true;
+            } catch (IOException | RuntimeException e) {
+                return false;
+            }
+        }
+
         @JavascriptInterface
         public void borrarSalida(String id) { new Salidas(MainActivity.this).borrar(id); }
 

@@ -81,7 +81,7 @@ final class Salidas {
                 new FileInputStream(archivo(id)), StandardCharsets.UTF_8))) {
             String linea = r.readLine();
             if (linea == null) throw new IOException("vacío");
-            JSONObject o = new JSONObject(linea);
+            JSONObject o = new JSONObject(linea).put("comentario", leerComentario(id));
             if (conPuntos) {
                 o.put("puntos", new JSONArray(r.readLine()));
                 // Las salidas de antes de la versión 1.11 no tienen esta línea.
@@ -102,5 +102,39 @@ final class Salidas {
         }
     }
 
-    void borrar(String id) { archivo(id).delete(); }
+    /** El comentario va en su propio archivo, para no reescribir la salida entera al editarlo. */
+    private File comentario(String id) {
+        archivo(id); // comprueba el id
+        return new File(carpeta, id + ".txt");
+    }
+
+    private String leerComentario(String id) {
+        File f = comentario(id);
+        if (!f.exists()) return "";
+        try (FileInputStream in = new FileInputStream(f)) {
+            return Datos.texto(in);
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    void comentar(String id, String texto) throws IOException {
+        File f = comentario(id);
+        if (texto.trim().isEmpty()) {
+            if (f.exists() && !f.delete()) throw new IOException("borrar");
+            return;
+        }
+        if (!archivo(id).exists()) throw new IOException("salida");
+        File nuevo = new File(carpeta, id + ".txt.tmp");
+        try (FileOutputStream o = new FileOutputStream(nuevo)) {
+            o.write(texto.getBytes(StandardCharsets.UTF_8));
+            o.getFD().sync();
+        }
+        if (!nuevo.renameTo(f)) throw new IOException("guardar");
+    }
+
+    void borrar(String id) {
+        archivo(id).delete();
+        comentario(id).delete();
+    }
 }

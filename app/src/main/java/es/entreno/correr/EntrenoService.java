@@ -41,7 +41,7 @@ public class EntrenoService extends Service {
 
     private static volatile EntrenoService activo;
     private static volatile JSONObject cierre; // lo que la pantalla debe mostrar de la sesión recién acabada
-    private static final int METROS_MIN = 50;   // con menos no se guarda la salida
+    private static final int METROS_MIN = 50;   // con menos no se guarda una salida sin completar
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Runnable tic = this::tic;
@@ -245,7 +245,8 @@ public class EntrenoService extends Service {
     }
 
     private boolean guardar(boolean completa) {
-        if (fecha.isEmpty() || recorrido.metros() < METROS_MIN) return false;
+        // Una sesión completa se guarda aunque no haya GPS: cuenta para el historial y se puede comentar.
+        if (fecha.isEmpty() || (!completa && recorrido.metros() < METROS_MIN)) return false;
         try {
             new Salidas(this).guardar(salida, fecha, completa, recorrido, lecturas.toString());
             return true;
