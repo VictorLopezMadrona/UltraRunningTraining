@@ -4,7 +4,7 @@ App de Android para correr por intervalos: marca cada tramo con pitidos, voz y v
 
 ## Instalar
 
-Descarga `entreno-correr.apk` de la [última versión](../../releases/latest) y ábrelo en el móvil. Antes de la primera salida, usa «Plan y ajustes > Probar avisos» con la pantalla bloqueada.
+Descarga `UltraRunningTraining.apk` de la [última versión](../../releases/latest) y ábrelo en el móvil. Antes de la primera salida, usa «Plan y ajustes > Probar avisos» con la pantalla bloqueada.
 
 ## Cambiar el plan
 

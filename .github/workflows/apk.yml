@@ -35,8 +35,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk entreno-correr.apk
-          gh release create "v1.$GITHUB_RUN_NUMBER" entreno-correr.apk \
+          cp app/build/outputs/apk/release/app-release.apk UltraRunningTraining.apk
+          gh release create "v1.$GITHUB_RUN_NUMBER" UltraRunningTraining.apk \
             --target "$GITHUB_SHA" --title "Versión 1.$GITHUB_RUN_NUMBER" --generate-notes
       - name: Aviso si falta la firma
         if: env.KEYSTORE_BASE64 == ''

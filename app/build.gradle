@@ -9,6 +9,7 @@ android {
     compileSdk 34
 
     defaultConfig {
+        // No cambiar: Android lo usa para reconocer la app y actualizarla sin perder los datos.
         applicationId 'es.entreno.correr'
         minSdk 26
         targetSdk 34
