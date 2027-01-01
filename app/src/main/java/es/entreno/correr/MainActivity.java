@@ -1,0 +1,197 @@
+package es.entreno.correr;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** La pantalla es una página local; el temporizador vive en EntrenoService. */
+public class MainActivity extends Activity {
+    private static final int ABRIR = 1, PERMISO = 2;
+
+    private final ExecutorService fondo = Executors.newSingleThreadExecutor();
+    private WebView web;
+    private Datos datos;
+    private String pendiente;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        datos = new Datos(this);
+        web = new WebView(this);
+        web.setBackgroundColor(Color.WHITE);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setBlockNetworkLoads(true); // solo carga la página incluida en la app
+        web.addJavascriptInterface(new Puente(), "Android");
+        setContentView(web);
+        web.loadUrl("file:///android_asset/index.html");
+    }
+
+    @Override
+    protected void onDestroy() {
+        fondo.shutdown();
+        web.destroy();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        web.evaluateJavascript("atras()", r -> {
+            if (!"true".equals(r)) moveTaskToBack(true);
+        });
+    }
+
+    private void js(String funcion, String mensaje) {
+        runOnUiThread(() -> {
+            if (!isDestroyed()) {
+                web.evaluateJavascript(funcion + "(" + (mensaje == null ? "null" : JSONObject.quote(mensaje)) + ")", null);
+            }
+        });
+    }
+
+    private void lanzar(String fecha) {
+        startForegroundService(new Intent(this, EntrenoService.class)
+                .setAction(EntrenoService.EMPEZAR).putExtra("fecha", fecha));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int codigo, String[] permisos, int[] r) {
+        // Aunque no dé permiso, el temporizador funciona: solo falta el aviso en pantalla.
+        if (codigo == PERMISO && pendiente != null) lanzar(pendiente);
+        pendiente = null;
+    }
+
+    @Override
+    protected void onActivityResult(int codigo, int r, Intent i) {
+        super.onActivityResult(codigo, r, i);
+        if (codigo != ABRIR || r != RESULT_OK || i == null || i.getData() == null) return;
+        Uri uri = i.getData();
+        fondo.execute(() -> {
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IOException();
+                datos.guardar(Datos.texto(in), "");
+                js("planCambiado", null);
+            } catch (Plan.Error e) {
+                js("planCambiado", e.getMessage());
+            } catch (IOException | RuntimeException e) {
+                js("planCambiado", "No se ha podido leer el archivo.");
+            }
+        });
+    }
+
+    private final class Puente {
+        @JavascriptInterface
+        public String datos() throws JSONException { return datos.json().toString(); }
+
+        @JavascriptInterface
+        public String estado() throws JSONException { return EntrenoService.estado().toString(); }
+
+        @JavascriptInterface
+        public void vista() { EntrenoService.vista(); }
+
+        @JavascriptInterface
+        public void empezar(String fecha) {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    pendiente = fecha;
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, PERMISO);
+                } else {
+                    lanzar(fecha);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void orden(String accion) {
+            runOnUiThread(() -> startService(new Intent(MainActivity.this, EntrenoService.class).setAction(accion)));
+        }
+
+        @JavascriptInterface
+        public void marcar(String fecha, boolean hecha) { datos.marcar(fecha, hecha); }
+
+        @JavascriptInterface
+        public void ajustes(int calentar, int calma, boolean voz) { datos.ajustes(calentar, calma, voz); }
+
+        /** Devuelve el error, o una cadena vacía si se ha guardado. */
+        @JavascriptInterface
+        public String guardarTabla(String csv) {
+            try {
+                datos.guardar(csv, "");
+                return "";
+            } catch (Plan.Error e) {
+                return e.getMessage();
+            }
+        }
+
+        @JavascriptInterface
+        public void usarEnlace(String enlace) {
+            fondo.execute(() -> {
+                try {
+                    datos.guardar(Datos.descargar(enlace), enlace);
+                    js("planCambiado", null);
+                } catch (Plan.Error e) {
+                    js("planCambiado", e.getMessage());
+                } catch (java.net.MalformedURLException e) {
+                    js("planCambiado", "Ese enlace no es válido.");
+                } catch (IOException | RuntimeException e) {
+                    js("planCambiado", "No se ha podido descargar el plan. Revisa la conexión y el enlace.");
+                }
+            });
+        }
+
+        /** Al abrir la app: si falla, se queda el plan guardado. */
+        @JavascriptInterface
+        public void sincronizar() {
+            String enlace = datos.enlace();
+            if (enlace.isEmpty()) return;
+            fondo.execute(() -> {
+                try {
+                    String nuevo = Datos.descargar(enlace);
+                    if (nuevo.equals(datos.csv()) || !enlace.equals(datos.enlace())) return;
+                    datos.guardar(nuevo, enlace);
+                    js("planSincronizado", null);
+                } catch (Plan.Error e) {
+                    js("planSincronizado", "El plan del enlace tiene un error y se mantiene el anterior. " + e.getMessage());
+                } catch (IOException | RuntimeException e) {
+                    // Sin conexión: nada que hacer.
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void abrirArchivo() {
+            runOnUiThread(() -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), ABRIR));
+        }
+
+        @JavascriptInterface
+        public void barra(String color, boolean textoOscuro) {
+            runOnUiThread(() -> {
+                int c = Color.parseColor(color);
+                getWindow().setStatusBarColor(c);
+                getWindow().setNavigationBarColor(c);
+                getWindow().getDecorView().setSystemUiVisibility(textoOscuro
+                        ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+            });
+        }
+    }
+}

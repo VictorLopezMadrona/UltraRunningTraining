@@ -1,0 +1,55 @@
+plugins {
+    id 'com.android.application'
+}
+
+def almacen = System.getenv('KEYSTORE_FILE')
+
+android {
+    namespace 'es.entreno.correr'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'es.entreno.correr'
+        minSdk 26
+        targetSdk 34
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
+        versionName "1.${versionCode}"
+    }
+
+    // La contraseña no es secreta: lo que protege la firma es el archivo,
+    // que solo existe en los secretos de GitHub.
+    signingConfigs {
+        if (almacen) {
+            propia {
+                storeFile file(almacen)
+                storeType 'PKCS12'
+                storePassword 'entreno-correr'
+                keyAlias 'entreno'
+                keyPassword 'entreno-correr'
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (almacen) signingConfig signingConfigs.propia
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // El plan publicado va también dentro de la app, para el primer arranque sin conexión.
+    sourceSets {
+        main { assets.srcDirs += ["$rootDir/plan"] }
+    }
+
+    lint { abortOnError false }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
