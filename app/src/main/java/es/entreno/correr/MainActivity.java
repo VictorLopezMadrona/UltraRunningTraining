@@ -47,7 +47,7 @@ public class MainActivity extends Activity {
             // Sin caché también funciona.
         }
         web = new WebView(this);
-        web.setBackgroundColor(Color.WHITE);
+        web.setBackgroundColor(Color.parseColor("#FEF5DB"));
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);

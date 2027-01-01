@@ -2,9 +2,9 @@
 <resources>
     <color name="crema">#FEF5DB</color>
     <style name="Tema" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">@android:color/white</item>
-        <item name="android:statusBarColor">@android:color/white</item>
-        <item name="android:navigationBarColor">@android:color/white</item>
+        <item name="android:windowBackground">@color/crema</item>
+        <item name="android:statusBarColor">@color/crema</item>
+        <item name="android:navigationBarColor">@color/crema</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>
