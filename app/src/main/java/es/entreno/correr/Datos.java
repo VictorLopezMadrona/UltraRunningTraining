@@ -129,7 +129,7 @@ final class Datos {
         try {
             c.setConnectTimeout(10_000);
             c.setReadTimeout(10_000);
-            c.setRequestProperty("User-Agent", "UltraRunningTraining (Android)");
+            c.setRequestProperty("User-Agent", "UltraTraining (Android)");
             if (c.getResponseCode() != 200) throw new IOException("mapa");
             try (InputStream in = c.getInputStream()) {
                 return "data:image/png;base64," + Base64.encodeToString(bytes(in), Base64.NO_WRAP);
