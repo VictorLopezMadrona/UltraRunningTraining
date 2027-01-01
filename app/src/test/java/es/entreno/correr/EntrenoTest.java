@@ -112,6 +112,15 @@ public class EntrenoTest {
         assertEquals(340, r.segundos());
         assertTrue(r.puntos().get(n).corte);
         assertFalse(r.puntos().get(n + 1).corte);
+        List<Recorrido.Parcial> p = r.parciales();
+        assertEquals(2, p.size()); // la calma acaba de empezar
+        assertEquals(100_000, p.get(0).ms);
+        assertEquals(150, p.get(0).metros, 8);
+        assertEquals(Etapa.CORRER, p.get(1).tipo);
+        assertEquals(240_000, p.get(1).ms); // sin contar la pausa
+        r.tramo(Etapa.CALMA, t + 5000); // dos seguidos del mismo tipo van por separado
+        r.contar(t + 8000);
+        assertEquals(4, r.parciales().size());
         assertTrue(r.haySenal(t));
         assertFalse(r.haySenal(t + 20_000));
     }

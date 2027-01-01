@@ -22,6 +22,15 @@ final class Recorrido {
         }
     }
 
+    /** Lo hecho de verdad en un tramo del plan: si se salta, dura menos. */
+    static final class Parcial {
+        final char tipo;
+        long ms;
+        double metros;
+
+        Parcial(char tipo) { this.tipo = tipo; }
+    }
+
     private static final double PRECISION_MAX = 30;  // m; las posiciones peores se ignoran
     private static final double PASO_MIN = 5;        // m; menos que esto puede ser ruido
     private static final double VELOCIDAD_MAX = 8;   // m/s; más rápido es un salto del GPS
@@ -30,6 +39,8 @@ final class Recorrido {
     private static final long RECIENTE = 12_000;     // ms sin señal para dejar de mostrarlo
 
     private final List<Punto> puntos = new ArrayList<>();
+    private final List<Parcial> parciales = new ArrayList<>();
+    private Parcial actual;
     private final ArrayDeque<double[]> ventana = new ArrayDeque<>(); // {instante, metros}
     private char tipo;
     private boolean pausado, corte;
@@ -41,21 +52,32 @@ final class Recorrido {
     Recorrido(char tipo, long ahora) {
         this.tipo = tipo;
         this.desde = ahora;
+        empezarParcial();
     }
 
-    private void contar(long ahora) {
+    private void empezarParcial() {
+        actual = new Parcial(tipo);
+        parciales.add(actual);
+    }
+
+    /** Pone el tiempo al día sin cambiar de tramo. */
+    synchronized void contar(long ahora) {
         if (!pausado) {
             long d = Math.max(0, ahora - desde);
             ms += d;
+            actual.ms += d;
             if (tipo == Etapa.CORRER) msCorriendo += d;
         }
         desde = ahora;
     }
 
+    /** Empieza el siguiente tramo del plan, aunque sea del mismo tipo. */
     synchronized void tramo(char nuevo, long ahora) {
         contar(ahora);
-        if (nuevo == tipo) return;
+        boolean igual = nuevo == tipo;
         tipo = nuevo;
+        empezarParcial();
+        if (igual) return;
         // El ritmo actual no mezcla correr y andar.
         while (ventana.size() > 1) ventana.removeFirst();
     }
@@ -89,6 +111,7 @@ final class Recorrido {
         // Un salto se descarta; si la posición nueva era la buena, se acepta al pasar unos segundos.
         if (d / ((t - instanteAncla) / 1000.0) > VELOCIDAD_MAX) return;
         metros += d;
+        actual.metros += d;
         if (tipo == Etapa.CORRER) metrosCorriendo += d;
         fijar(new Punto(lat, lon, tipo, false), t);
     }
@@ -118,6 +141,13 @@ final class Recorrido {
     synchronized int segundos() { return (int) Math.round(ms / 1000.0); }
     synchronized int segundosCorriendo() { return (int) Math.round(msCorriendo / 1000.0); }
     synchronized List<Punto> puntos() { return new ArrayList<>(puntos); }
+
+    /** Solo los tramos en los que se ha estado al menos un segundo. */
+    synchronized List<Parcial> parciales() {
+        List<Parcial> l = new ArrayList<>();
+        for (Parcial p : parciales) if (p.ms >= 1000) l.add(p);
+        return l;
+    }
 
     static double distancia(double lat1, double lon1, double lat2, double lon2) {
         double a = Math.toRadians(lat2 - lat1), b = Math.toRadians(lon2 - lon1);

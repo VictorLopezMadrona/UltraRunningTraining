@@ -31,6 +31,12 @@ final class Salidas {
         JSONObject resumen = new JSONObject().put("id", id).put("fecha", fecha).put("completa", completa)
                 .put("seg", r.segundos()).put("segC", r.segundosCorriendo())
                 .put("m", Math.round(r.metros())).put("mC", Math.round(r.metrosCorriendo()));
+        JSONArray tramos = new JSONArray();
+        for (Recorrido.Parcial p : r.parciales()) {
+            tramos.put(new JSONObject().put("t", String.valueOf(p.tipo)).put("s", Math.round(p.ms / 1000.0))
+                    .put("m", Math.round(p.metros)));
+        }
+        resumen.put("tramos", tramos);
         JSONArray puntos = new JSONArray();
         for (Recorrido.Punto p : r.puntos()) {
             puntos.put(new JSONArray().put(Math.round(p.lat * 1e6) / 1e6).put(Math.round(p.lon * 1e6) / 1e6)

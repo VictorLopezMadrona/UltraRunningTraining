@@ -65,7 +65,7 @@ public class EntrenoService extends Service {
         // Obligatorios en Android 10 y anteriores.
         @Override public void onStatusChanged(String p, int s, Bundle b) { }
         @Override public void onProviderEnabled(String p) { gps = "si"; }
-        @Override public void onProviderDisabled(String p) { gps = "apagado"; }
+        @Override public void onProviderDisabled(String p) { ubicacionApagada(); }
     };
 
     /** Estado para la pantalla. Se llama desde el hilo del WebView. */
@@ -129,7 +129,7 @@ public class EntrenoService extends Service {
                 ultima = -1;
                 motor = null;
             }
-            if (motor == null) empezar(i.getStringExtra("fecha"), t);
+            if (motor == null) empezar(i.getStringExtra("fecha"), i.getBooleanExtra("sinGps", false), t);
             else primerPlano(t);
         } else if (motor == null) {
             stopSelf();
@@ -157,7 +157,7 @@ public class EntrenoService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void empezar(String f, long t) {
+    private void empezar(String f, boolean sinGps, long t) {
         Datos d = new Datos(this);
         fecha = f == null ? "" : f;
         List<Etapa> etapas = fecha.isEmpty() ? Datos.prueba() : d.sesion(fecha);
@@ -168,7 +168,7 @@ public class EntrenoService extends Service {
         recorrido = new Recorrido(etapas.get(0).tipo, t);
         salida = String.valueOf(System.currentTimeMillis());
         guardado = t;
-        gps = d.gps() && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+        gps = d.gps() && !sinGps && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                 == PackageManager.PERMISSION_GRANTED ? "si" : "no";
         activo = this;
         primerPlano(t);
@@ -209,6 +209,14 @@ public class EntrenoService extends Service {
         }
     }
 
+    /** Si se apaga a mitad de sesión, avisa también con voz: la pantalla suele ir en el bolsillo. */
+    private void ubicacionApagada() {
+        if (!gps.equals("si")) return;
+        gps = "apagado";
+        if (motor == null || finalizando) return;
+        anunciar(Etapa.ANDAR, "La ubicación está apagada. No se está guardando el recorrido.");
+    }
+
     private void posicion(Location l) {
         Recorrido r = recorrido;
         if (r == null || finalizando || !l.hasAccuracy()) return;
@@ -219,7 +227,7 @@ public class EntrenoService extends Service {
         long t = SystemClock.elapsedRealtime();
         if (t - guardado >= 60_000) {
             guardado = t;
-            r.tramo(motor.etapas.get(Math.max(0, ultima)).tipo, t);
+            r.contar(t);
             guardar(false);
         }
     }
@@ -261,7 +269,7 @@ public class EntrenoService extends Service {
         if (i != ultima) {
             ultima = i;
             ultimoPitido = -1;
-            recorrido.tramo(motor.etapas.get(i).tipo, t);
+            if (i > 0) recorrido.tramo(motor.etapas.get(i).tipo, t); // el primero ya está empezado
             anunciar(motor.etapas.get(i).tipo, Textos.anuncio(motor.etapas, i));
             notificar(t);
         }

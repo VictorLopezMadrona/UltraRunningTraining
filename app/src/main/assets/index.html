@@ -56,6 +56,17 @@ main{max-width:560px;margin:auto;padding:20px 20px 40px}
 #gps{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:18px}
 #gps b{display:block;font-size:34px;line-height:1.1}
 #sinGps{margin-bottom:18px;font-weight:500}
+#sinGps.apagado{background:var(--mal);color:#fff;padding:10px 14px;border-radius:6px}
+#salida h2,#fin h2{font-size:20px;margin:30px 0 2px}
+.grafica{display:block;width:100%;height:190px;margin-top:10px;touch-action:pan-y}
+.grafica text{fill:var(--gris);font-size:13px}
+.lectura{min-height:52px;margin:6px 0 10px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin:6px 0 24px}
+th,td{text-align:right;padding:9px 0;border-top:1px solid var(--linea)}
+th{color:var(--gris);font-weight:400;font-size:14px;border:0}
+th:first-child,td:first-child{text-align:left}
+summary{min-height:48px;padding:10px 0;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+td i{display:inline-block;width:12px;height:12px;margin-right:8px;border:1px solid var(--tinta)}
 .botones{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .botones button{min-height:64px;border:2px solid;border-radius:6px;font-weight:700;font-size:18px}
 #pausa{grid-column:1/-1;background:var(--tinta);color:#fff;border-color:var(--tinta);min-height:76px;font-size:22px}
@@ -183,7 +194,7 @@ dialog .pila button{width:100%}
 
 <dialog id="dialogo">
   <p id="pregunta"></p>
-  <div class="pila"><button class="principal" id="si"></button><button class="borde" id="no">Cancelar</button></div>
+  <div class="pila"><button class="principal" id="si"></button><button class="borde" id="otra" hidden></button><button class="borde" id="no">Cancelar</button></div>
 </dialog>
 
 <script>
@@ -241,11 +252,16 @@ function avisar(texto, mal) {
   clearTimeout(avisoT);
   avisoT = setTimeout(() => $('aviso').hidden = true, mal ? 9000 : 4000);
 }
-function preguntar(texto, boton, hacer) {
+function preguntar(texto, boton, hacer, otro, hacerOtro) {
   $('pregunta').textContent = texto;
   $('si').textContent = boton;
   $('si').onclick = () => { $('dialogo').close(); hacer(); };
-  $('dialogo').showModal();
+  $('otra').hidden = !otro;
+  if (otro) {
+    $('otra').textContent = otro;
+    $('otra').onclick = () => { $('dialogo').close(); hacerOtro(); };
+  }
+  if (!$('dialogo').open) $('dialogo').showModal();
 }
 $('no').onclick = () => $('dialogo').close();
 
@@ -292,10 +308,11 @@ function pintarMarcha(s) {
   $('serie').textContent = s.pausado ? 'En pausa' : x.t === 'K' ? 'Andando a buen paso' : x.t === 'F' ? 'Andando suave' : total > 1 ? `Serie ${n} de ${total}` : '';
   $('reloj').textContent = reloj(seg);
   $('reloj').classList.toggle('largo', seg >= 3600);
-  const g = s.gps, fallo = {apagado: 'La ubicación del móvil está apagada', buscando: g.m ? '' : 'Buscando señal GPS…'}[g.estado];
+  const g = s.gps, fallo = {apagado: 'Ubicación apagada: no se guarda el recorrido', buscando: g.m ? '' : 'Buscando señal GPS…'}[g.estado];
   $('gps').hidden = g.estado === 'no' || !!fallo;
   $('sinGps').hidden = !fallo;
   $('sinGps').textContent = fallo || '';
+  $('sinGps').className = g.estado;
   $('distancia').textContent = km(g.m || 0);
   $('ritmo').textContent = g.ritmo ? paso(g.ritmo) : '–';
   const sig = e[s.indice + 1];
@@ -382,15 +399,61 @@ function pintarSalida(caja, s) {
       ${dato('Corriendo', km(s.mC), 'km')}${dato('Tiempo corriendo', reloj(s.segC), '')}
       ${dato('Ritmo corriendo', ritmoMedio(s.segC, s.mC), 'min/km')}${dato('Ritmo total', ritmoMedio(s.seg, s.m), 'min/km')}
     </dl>
-    <div class="mapa"></div>
+    <div class="tramos"></div>
+    <h2>Recorrido</h2>
+    <div class="mapa" style="margin-top:10px"></div>
     <p class="leyenda"><span><i style="background:var(--corre)"></i>Corriendo</span><span><i style="background:var(--anda)"></i>Andando</span></p>
     <button class="texto verMapa">Ver sobre el mapa</button>
     <p class="nota">El mapa se descarga de OpenStreetMap, que sabrá qué zona consultas, pero no tu recorrido.</p>`;
+  if (s.tramos && s.tramos.length) pintarTramos(caja.querySelector('.tramos'), s.tramos);
   const mapa = caja.querySelector('.mapa'), vistaMapa = pintarRecorrido(mapa, s.puntos);
   caja.querySelector('.verMapa').onclick = ev => {
     ev.target.hidden = caja.querySelector('.nota').hidden = true;
     ponerMapa(mapa, vistaMapa);
   };
+}
+
+/* Una columna por tramo: el ancho es lo que duró y la altura, la velocidad media */
+const kmh = x => x.m ? (x.m / x.s * 3.6).toLocaleString('es-ES', {minimumFractionDigits: 1, maximumFractionDigits: 1}) : '–';
+function pintarTramos(caja, tramos) {
+  const an = caja.clientWidth, al = 190, izq = 26, arr = 10, aba = 24, base = al - aba;
+  const total = suma(tramos), max = Math.max(4, ...tramos.map(x => x.m / x.s * 3.6));
+  const paso = max <= 6 ? 2 : max <= 12 ? 4 : max <= 20 ? 5 : 10, techo = Math.ceil(max / paso) * paso;
+  const X = s => izq + s / total * (an - izq), Y = v => base - v / techo * (base - arr);
+  let g = '';
+  for (let v = 0; v <= techo; v += paso)
+    g += `<line x1="${izq}" x2="${an}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--linea)"/><text x="${izq - 8}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+  const cada = [1, 2, 5, 10, 15, 30, 60].find(m => total / 60 / m <= 6) || 120;
+  for (let m = 0; m * 60 <= total; m += cada) {
+    const x = X(m * 60);
+    g += `<text x="${x}" y="${al - 5}" text-anchor="${m === 0 ? 'start' : x > an - 14 ? 'end' : 'middle'}">${m}</text>`;
+  }
+  let t = 0;
+  const fines = [];
+  tramos.forEach((x, i) => {
+    const a = X(t) + 1, b = Math.max(a + 1, X(t += x.s) - 1), y = Math.min(Y(x.m / x.s * 3.6), base - .5), r = Math.min(4, (b - a) / 2, base - y);
+    fines.push(t);
+    g += `<path data-i="${i}" d="M${a} ${base}V${y + r}Q${a} ${y} ${a + r} ${y}H${b - r}Q${b} ${y} ${b} ${y + r}V${base}Z" fill="var(--${x.t === 'C' ? 'corre' : 'anda'})" stroke="#101828" stroke-width="${x.t === 'C' ? 1 : 0}"/>`;
+  });
+  const color = x => `<i style="background:var(--${x.t === 'C' ? 'corre' : 'anda'})"></i>`;
+  caja.innerHTML = `<h2>Velocidad en cada tramo</h2>
+    <p style="color:var(--gris)">Altura: km/h. Ancho: minutos que duró.</p>
+    <svg class="grafica" viewBox="0 0 ${an} ${al}" role="img" aria-label="Velocidad media de cada tramo. Los datos están en la tabla.">${g}</svg>
+    <p class="leyenda"><span><i style="background:var(--corre)"></i>Corriendo</span><span><i style="background:var(--anda)"></i>Andando</span></p>
+    <p class="lectura" role="status">Toca una columna para ver sus datos.</p>
+    <details><summary>Ver todos los tramos</summary><table>
+      <thead><tr><th>Tramo</th><th>Tiempo</th><th>Metros</th><th>km/h</th></tr></thead>
+      <tbody>${tramos.map(x => `<tr><td>${color(x)}${NOMBRE[x.t]}</td><td>${reloj(x.s)}</td><td>${x.m || '–'}</td><td>${kmh(x)}</td></tr>`).join('')}</tbody>
+    </table></details>`;
+  const svg = caja.querySelector('svg');
+  const tocar = ev => {
+    const s = (ev.clientX - svg.getBoundingClientRect().left - izq) / (an - izq) * total;
+    const i = Math.max(0, fines.findIndex(f => s < f)), x = tramos[s >= total ? tramos.length - 1 : i];
+    svg.querySelectorAll('path').forEach(p => p.style.opacity = tramos[p.dataset.i] === x ? 1 : .35);
+    caja.querySelector('.lectura').innerHTML = `<b>${NOMBRE[x.t]}, ${reloj(x.s)}</b><br>` + (x.m ? `${kmh(x)} km/h, ${ritmoMedio(x.s, x.m)} min/km, ${x.m} m` : 'Sin datos del GPS en este tramo');
+  };
+  svg.onpointerdown = tocar;
+  svg.onpointermove = tocar;
 }
 
 /* Proyección de los mapas web: píxeles del mundo entero con zoom z */
@@ -480,6 +543,14 @@ $('guardar').onclick = () => {
 };
 
 /* Las llama la app */
+let arreglando = '';
+function faltaGps(mensaje) {
+  const {fecha: f, fallo} = JSON.parse(mensaje), apagada = fallo === 'apagada';
+  preguntar(apagada ? 'La ubicación del móvil está apagada. Sin ella no se guardan el recorrido, la distancia ni el ritmo.'
+      : 'La app no tiene permiso de ubicación precisa. Sin él no se guardan el recorrido, la distancia ni el ritmo.',
+    apagada ? 'Encender ubicación' : 'Dar permiso', () => { arreglando = fallo; A.arreglarGps(fallo); },
+    'Empezar sin GPS', () => A.empezarSinGps(f));
+}
 function planCambiado(error) {
   if (error) return avisar(error, true);
   elegida = null;
@@ -507,6 +578,8 @@ mirar();
 setInterval(mirar, 250);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
+  if (arreglando && A.falloGps() !== arreglando) avisar('GPS listo. Ya puedes empezar.');
+  arreglando = '';
   if (vista === 'inicio') cargar();
   mirar();
   A.sincronizar();

@@ -6,10 +6,12 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.net.http.HttpResponseCache;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
@@ -81,16 +83,39 @@ public class MainActivity extends Activity {
         return checkSelfPermission(permiso) != PackageManager.PERMISSION_GRANTED;
     }
 
-    private void lanzar(String fecha) {
+    /** No empieza sin GPS en silencio: si no va a registrar el recorrido, lo pregunta. */
+    private void comprobarGps(String fecha) {
+        String fallo = falloGps();
+        if (fallo.isEmpty()) {
+            lanzar(fecha, false);
+            return;
+        }
+        try {
+            js("faltaGps", new JSONObject().put("fecha", fecha).put("fallo", fallo).toString());
+        } catch (JSONException e) {
+            lanzar(fecha, true);
+        }
+    }
+
+    /** «permiso», «apagada», o vacío si se puede registrar o no se quiere. */
+    private String falloGps() {
+        LocationManager l = getSystemService(LocationManager.class);
+        if (!datos.gps() || !l.getAllProviders().contains(LocationManager.GPS_PROVIDER)) return "";
+        if (falta(Manifest.permission.ACCESS_FINE_LOCATION)) return "permiso";
+        return l.isProviderEnabled(LocationManager.GPS_PROVIDER) ? "" : "apagada";
+    }
+
+    private void lanzar(String fecha, boolean sinGps) {
         startForegroundService(new Intent(this, EntrenoService.class)
-                .setAction(EntrenoService.EMPEZAR).putExtra("fecha", fecha));
+                .setAction(EntrenoService.EMPEZAR).putExtra("fecha", fecha).putExtra("sinGps", sinGps));
     }
 
     @Override
     public void onRequestPermissionsResult(int codigo, String[] permisos, int[] r) {
         // Aunque no dé permiso, el temporizador funciona: solo falta el aviso en pantalla o el recorrido.
-        if (codigo == PERMISO && pendiente != null) lanzar(pendiente);
+        String fecha = pendiente;
         pendiente = null;
+        if (codigo == PERMISO && fecha != null) comprobarGps(fecha);
     }
 
     @Override
@@ -136,7 +161,27 @@ public class MainActivity extends Activity {
                     pendiente = fecha;
                     requestPermissions(faltan.toArray(new String[0]), PERMISO);
                 } else {
-                    lanzar(fecha);
+                    comprobarGps(fecha);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void empezarSinGps(String fecha) { runOnUiThread(() -> lanzar(fecha, true)); }
+
+        @JavascriptInterface
+        public String falloGps() { return MainActivity.this.falloGps(); }
+
+        /** Abre la pantalla de Android donde se arregla el fallo. */
+        @JavascriptInterface
+        public void arreglarGps(String fallo) {
+            runOnUiThread(() -> {
+                try {
+                    startActivity("permiso".equals(fallo)
+                            ? new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))
+                            : new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                } catch (android.content.ActivityNotFoundException e) {
+                    startActivity(new Intent(Settings.ACTION_SETTINGS));
                 }
             });
         }
